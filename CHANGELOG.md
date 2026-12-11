@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 12:35 — feat(tray): tray menu for switching modes
+
+Gearbox now sits in the top bar: the icon shows the current mode, and its menu switches between the modes, opens the
+window or quits. Closing the window leaves Gearbox running there, and `--tray` starts it with no window (for starting
+at login). The tray speaks the StatusNotifierItem D-Bus protocol that Ubuntu's AppIndicator extension shows, with the
+menu over dbusmenu, so it needs no GTK 3 and no extra package (the usual AppIndicator library isn't installed). It
+re-reads the mode every 2 s like the window, since Fn+Q sends no event. A failed change shows as a desktop
+notification; the helper's error texts moved to system.py so the window and the tray share them.
+
 ## 2026-12-11 12:26 — docs: replace the build brief with hardware notes
 
 BRIEF.md had done its job and had gone out of date: it named the MSR RAPL zone as the CPU's limit, when testing

@@ -59,7 +59,7 @@ class Reader:
 
     def read(self):
         s = Snapshot()
-        s.profile = self._text(PROFILE)
+        s.profile = self.profile()
         s.profiles = (self._text(PROFILE_CHOICES) or "").split()
         for key, (attr, constraint) in LIMITS.items():
             limit = self._limit(attr, constraint)
@@ -81,6 +81,10 @@ class Reader:
         s.rapl_long, s.rapl_short = self._rapl()
         s.kept = self._kept()
         return s
+
+    def profile(self):
+        """Only the mode: what the tray re-reads every few seconds, without the rest of the snapshot."""
+        return self._text(PROFILE)
 
     def _text(self, rel):
         try:

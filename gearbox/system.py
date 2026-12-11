@@ -8,15 +8,28 @@ gi.require_version("Gio", "2.0")
 gi.require_version("NM", "1.0")
 from gi.repository import Gio, GLib, NM  # noqa: E402
 
+from .i18n import _  # noqa: E402
+
 HELPER = "/usr/local/libexec/gearbox-helper"
 PKEXEC = "/usr/bin/pkexec"
 # pkexec's own exit codes: the password prompt was dismissed, or authorization failed.
 CANCELLED = 126
 NOT_AUTHORIZED = 127
 
+NO_HELPER = _("Gearbox's helper isn't installed yet, so this can't be changed.")
+
 
 def helper_installed():
     return os.access(HELPER, os.X_OK)
+
+
+def problem(status, message):
+    """What to tell the user after a helper run, or None: nothing went wrong, or the password prompt was dismissed."""
+    if status == NOT_AUTHORIZED:
+        return _("Not changed: the password wasn't accepted.")
+    if status not in (0, CANCELLED):
+        return _("Couldn't change it: {error}").format(error=message or status)
+    return None
 
 
 def run_helper(args, on_done):

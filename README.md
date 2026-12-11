@@ -12,7 +12,11 @@ Ubuntu 26.04 with GNOME: `python3-gi`, GTK 4 and libadwaita 1.9 (all installed b
 
 From the repository root:
 
-    python3 -m gearbox
+    python3 -m gearbox          # the window, and Gearbox in the tray
+    python3 -m gearbox --tray   # only in the tray
+
+Closing the window leaves Gearbox in the tray; Quit in the tray menu ends it. The tray needs GNOME's AppIndicator
+extension (on by default in Ubuntu); without it, closing the window ends Gearbox.
 
 Without the root parts installed the window shows the values but can only change the keyboard backlight and Wi-Fi.
 

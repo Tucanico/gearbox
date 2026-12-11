@@ -31,7 +31,6 @@ BATTERY_STATUS = {
 }
 
 UNKNOWN = _("Unknown")
-NO_HELPER = _("Gearbox's helper isn't installed yet, so this can't be changed.")
 
 
 class GearboxWindow(Adw.ApplicationWindow):
@@ -445,7 +444,7 @@ class GearboxWindow(Adw.ApplicationWindow):
 
     def _on_slide(self, scale, _scroll, value, setting):
         if not system.helper_installed():
-            self._notify(NO_HELPER)
+            self._notify(system.NO_HELPER)
             return True  # keeps the slider where it is, so a drag needs no undoing
         adjustment = scale.get_adjustment()
         watts = round(min(max(value, adjustment.get_lower()), adjustment.get_upper()))
@@ -509,19 +508,18 @@ class GearboxWindow(Adw.ApplicationWindow):
 
         def done(status, message):
             self._busy -= 1
-            if status == 0 and on_success is not None:
+            problem = system.problem(status, message)
+            if problem is not None:
+                self._notify(problem)
+            elif status == 0 and on_success is not None:
                 on_success()
-            elif status == system.NOT_AUTHORIZED:
-                self._notify(_("Not changed: the password wasn't accepted."))
-            elif status not in (0, system.CANCELLED):
-                self._notify(_("Couldn't change it: {error}").format(error=message or status))
             self._revert()
 
         system.run_helper(args, done)
 
     def _refuse(self):
         # Without the root helper nothing can write these settings: say so and show the real value again.
-        self._notify(NO_HELPER)
+        self._notify(system.NO_HELPER)
         GLib.idle_add(self._revert)
 
     def _revert(self):

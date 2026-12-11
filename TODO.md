@@ -8,4 +8,4 @@
 - With conservation mode on, the battery stops charging near 80%
 - A Fn+Q change shows in the window within a few seconds
 - After `sudo sh uninstall.sh`, none of its files are left behind
-- Later: a tray menu for switching modes
+- Tray: test switching modes from its menu (the rest is tested, 11 Dec); start it at login if the user wants
