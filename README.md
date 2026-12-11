@@ -17,6 +17,13 @@ From the repository root:
 Until the root helper is installed (`/usr/local/libexec/gearbox-helper`, not built yet) the window shows the values
 but can only change the keyboard backlight.
 
+## Wi-Fi list
+
+The Network page lists the connections in `~/.config/gearbox/networks.json` (kept out of the repository so network
+names stay private). `label` is what the page shows, `connection` is the NetworkManager connection's name:
+
+    {"wifi": [{"label": "Router 5G", "connection": "Home-5G"}]}
+
 ## Tests
 
     python3 -m unittest discover -s tests

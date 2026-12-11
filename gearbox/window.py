@@ -1,11 +1,13 @@
 """Gearbox's main window: a sidebar of sections whose values are re-read every few seconds."""
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from . import hw, system  # noqa: E402
+from . import hw, netconfig, system  # noqa: E402
 from .i18n import _  # noqa: E402
 
 # Fn+Q changes the mode from the firmware side with no event to listen to, so the window polls.
@@ -45,10 +47,15 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.pins = []
         self.values = {}
         self.backlight_toggles = None
+        self.wifi_rows = {}
         try:
             self.backlight = system.Backlight()
         except GLib.Error:
             self.backlight = None
+        try:
+            self.wifi = system.Wifi()
+        except GLib.Error:
+            self.wifi = None
 
         snap = self.reader.read()
         self.toasts = Adw.ToastOverlay(child=self._build(snap))
@@ -65,6 +72,7 @@ class GearboxWindow(Adw.ApplicationWindow):
              [self._group_mode(snap), self._group_limits(snap)]),
             (_("Battery"), "battery-symbolic", [self._group_battery(snap)]),
             (_("Keyboard"), "input-keyboard-symbolic", [self._group_keyboard(snap), self._group_other(snap)]),
+            (_("Network"), "network-wireless-symbolic", [self._group_wifi()]),
             (_("Status"), "utilities-system-monitor-symbolic", [self._group_status()]),
             (_("Advanced"), "applications-engineering-symbolic", [self._group_advanced()]),
         ]
@@ -245,6 +253,34 @@ class GearboxWindow(Adw.ApplicationWindow):
                                    _("Lets a USB port charge devices while the laptop is off")))
         return group
 
+    def _group_wifi(self):
+        path = str(netconfig.CONFIG).replace(str(Path.home()), "~", 1)
+        group = Adw.PreferencesGroup(title=_("Wi-Fi"), description=_("The list comes from {path}.").format(path=path))
+        if self.wifi is None:
+            group.add(Adw.ActionRow(title=_("NetworkManager isn't available")))
+            return group
+        try:
+            networks = netconfig.load()
+        except netconfig.ConfigError as error:
+            group.add(Adw.ActionRow(title=_("Couldn't read the list"), subtitle=str(error)))
+            return group
+        if not networks:
+            group.add(Adw.ActionRow(title=_("No connections set up"),
+                                    subtitle=_("Add them to {path}.").format(path=path)))
+            return group
+        for network in networks:
+            row = Adw.ActionRow(title=network.label, activatable=True)
+            row.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+            spinner = Adw.Spinner(visible=False)
+            tick = Gtk.Image(icon_name="object-select-symbolic", visible=False, tooltip_text=_("Connected"))
+            tick.add_css_class("accent")
+            row.add_suffix(spinner)
+            row.add_suffix(tick)
+            row.connect("activated", self._on_wifi, network)
+            group.add(row)
+            self.wifi_rows[network.connection] = (row, tick, spinner)
+        return group
+
     def _group_status(self):
         group = Adw.PreferencesGroup(title=_("Status"))
         group.add(self._value_row("temp", _("CPU temperature")))
@@ -281,6 +317,7 @@ class GearboxWindow(Adw.ApplicationWindow):
             for pin in self.pins:
                 pin.set_active(False)
             self._show_values(snap)
+            self._show_wifi()
         finally:
             self._updating = False
 
@@ -317,7 +354,33 @@ class GearboxWindow(Adw.ApplicationWindow):
         else:
             show("rapl", _("{long:.0f} / {short:.0f} W").format(long=snap.rapl_long, short=snap.rapl_short))
 
+    def _show_wifi(self):
+        if not self.wifi_rows:
+            return
+        active = self.wifi.active()
+        for name, (row, tick, _spinner) in self.wifi_rows.items():
+            saved = self.wifi.saved(name)
+            row.set_sensitive(saved)
+            row.set_subtitle(name if saved else _("{name}: not saved in NetworkManager").format(name=name))
+            tick.set_visible(name in active)
+
     # --- events ---
+
+    def _on_wifi(self, _row, network):
+        if network.connection in self.wifi.active():
+            return
+        spinner = self.wifi_rows[network.connection][2]
+        spinner.set_visible(True)
+
+        def done(error):
+            spinner.set_visible(False)
+            if error is None:
+                self._notify(_("Connected to {label}").format(label=network.label))
+            else:
+                self._notify(_("Couldn't connect to {label}: {error}").format(label=network.label, error=error))
+            self._show_wifi()
+
+        self.wifi.bring_up(network.connection, done)
 
     def _on_backlight(self, toggles, _pspec):
         if not self._updating:

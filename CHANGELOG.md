@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 10:33 — feat(network): Wi-Fi page replacing the five desktop launchers
+
+The user switched between access points with five desktop launchers, each running `nmcli connection up` on a saved
+connection. Gearbox now has a Network page that lists them, ticks the one that is up (re-read every 2 seconds) and
+switches on a click, reporting success or failure in a message once the connection has finished coming up, as the
+launchers did with a notification. It needs no root: NetworkManager lets the logged-in user bring up saved
+connections. The list lives in `~/.config/gearbox/networks.json`, outside the repository, so network names stay out of
+it. Three of the five connections the launchers name don't exist in NetworkManager; the page shows them greyed out.
+
 ## 2026-12-11 10:26 — fix(ui): full colour controls instead of greyed out
 
 The window looked unlike the "Graphite red" prototype the user chose, because every control that needs root was
