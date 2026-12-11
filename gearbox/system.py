@@ -1,9 +1,43 @@
-"""What Gearbox reads or sets over D-Bus instead of sysfs: systemd unit state, the keyboard backlight and Wi-Fi."""
+"""What Gearbox asks of the system: the root helper (through pkexec), systemd unit state, the keyboard backlight and
+Wi-Fi (over D-Bus)."""
+import os
+
 import gi
 
 gi.require_version("Gio", "2.0")
 gi.require_version("NM", "1.0")
 from gi.repository import Gio, GLib, NM  # noqa: E402
+
+HELPER = "/usr/local/libexec/gearbox-helper"
+PKEXEC = "/usr/bin/pkexec"
+# pkexec's own exit codes: the password prompt was dismissed, or authorization failed.
+CANCELLED = 126
+NOT_AUTHORIZED = 127
+
+
+def helper_installed():
+    return os.access(HELPER, os.X_OK)
+
+
+def run_helper(args, on_done):
+    """Runs the root helper through pkexec, which asks for the password (polkit remembers it for a few minutes).
+    Calls on_done(exit_status, message) when it ends; message is the helper's explanation when it refused."""
+    try:
+        process = Gio.Subprocess.new([PKEXEC, HELPER, *args],
+                                     Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
+    except GLib.Error as error:
+        on_done(-1, error.message)
+        return
+
+    def finished(proc, result):
+        try:
+            _ok, _out, err = proc.communicate_utf8_finish(result)
+        except GLib.Error as error:
+            on_done(-1, error.message)
+            return
+        on_done(proc.get_exit_status(), (err or "").strip())
+
+    process.communicate_utf8_async(None, None, finished)
 
 
 def _escape(name):

@@ -68,10 +68,17 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(snap.profile, "balanced")
         self.assertEqual(snap.profiles, ["low-power", "balanced", "performance", "max-power", "custom"])
 
-    def test_limit_ranges_come_from_the_files(self):
+    def test_limits_are_the_mmio_values_within_the_firmware_range(self):
         limits = Reader(self.root).read().limits
-        self.assertEqual((limits["pl1"].value, limits["pl1"].min, limits["pl1"].max), (70, 50, 135))
-        self.assertEqual((limits["pl2"].min, limits["pl2"].max, limits["pl2"].default), (60, 210, 125))
+        self.assertEqual((limits["pl1"].value, limits["pl1"].min, limits["pl1"].max), (35, 50, 135))
+        self.assertEqual((limits["pl2"].value, limits["pl2"].min, limits["pl2"].max), (30, 60, 210))
+
+    def test_kept_settings_come_from_the_helpers_file(self):
+        self.assertEqual(Reader(self.root).read().kept, set())
+        write(self.root, "etc/gearbox/settings.json", '{"pl1": "90", "fn_lock": "1"}')
+        self.assertEqual(Reader(self.root).read().kept, {"pl1", "fn_lock"})
+        write(self.root, "etc/gearbox/settings.json", "{")
+        self.assertEqual(Reader(self.root).read().kept, set())
 
     def test_switches_backlight_battery(self):
         snap = Reader(self.root).read()

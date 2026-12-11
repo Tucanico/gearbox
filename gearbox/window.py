@@ -12,6 +12,8 @@ from .i18n import _  # noqa: E402
 
 # Fn+Q changes the mode from the firmware side with no event to listen to, so the window polls.
 REFRESH_SECONDS = 2
+# A slider sends its value this long after the last move, so a drag asks the helper once, not for every watt.
+SLIDER_SETTLE_MS = 700
 
 MODES = {
     "low-power": (_("Quiet"), "power-profile-power-saver-symbolic"),
@@ -39,12 +41,15 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.set_size_request(360, 400)
         self.reader = reader or hw.Reader()
         self._updating = False
+        self._busy = 0
         self._toast = None
+        self._kept = set()
+        self._slider_timers = {}
         self.mode_buttons = {}
         self.limit_widgets = {}
         self._limit_specs = {}
         self.switches = {}
-        self.pins = []
+        self.pins = {}
         self.values = {}
         self.backlight_toggles = None
         self.wifi_rows = {}
@@ -117,12 +122,12 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.add_breakpoint(narrow)
         return split
 
-    def _pin(self):
+    def _pin(self, setting):
         button = Gtk.ToggleButton(icon_name="view-pin-symbolic", valign=Gtk.Align.CENTER,
                                   tooltip_text=_("Keep after reboot"))
         button.add_css_class("flat")
-        button.connect("toggled", self._on_pin)
-        self.pins.append(button)
+        button.connect("toggled", self._on_pin, setting)
+        self.pins[setting] = button
         return button
 
     @staticmethod
@@ -141,11 +146,13 @@ class GearboxWindow(Adw.ApplicationWindow):
         if not snap.profiles:
             group.add(Adw.ActionRow(title=_("Not available on this laptop")))
             return group
-        group.set_header_suffix(self._pin())
-        cards = Gtk.FlowBox(homogeneous=True, min_children_per_line=2, max_children_per_line=5,
+        group.set_header_suffix(self._pin("mode"))
+        # Custom is offered by the driver, but the firmware refuses it and Fn+Q never reaches it on this laptop.
+        modes = [profile for profile in snap.profiles if profile != "custom"]
+        cards = Gtk.FlowBox(homogeneous=True, min_children_per_line=2, max_children_per_line=len(modes),
                             selection_mode=Gtk.SelectionMode.NONE, column_spacing=8, row_spacing=8)
         first = None
-        for name in snap.profiles:
+        for name in modes:
             label, icon = MODES.get(name, (name, "emblem-system-symbolic"))
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             inner.append(Gtk.Image(icon_name=icon, pixel_size=28))
@@ -157,14 +164,15 @@ class GearboxWindow(Adw.ApplicationWindow):
                 first = button
             else:
                 button.set_group(first)
-            button.connect("toggled", self._on_mode)
+            button.connect("toggled", self._on_mode, name)
             cards.append(Gtk.FlowBoxChild(child=button, focusable=False))
             self.mode_buttons[name] = button
         group.add(cards)
         return group
 
     def _group_limits(self, snap):
-        group = Adw.PreferencesGroup(title=_("Power limits"), description=_("The firmware's limits for the CPU."))
+        group = Adw.PreferencesGroup(title=_("Power limits"),
+                                     description=_("The CPU's power limits, within the range the firmware allows."))
         for key, title in (("pl1", _("Sustained (PL1)")), ("pl2", _("Boost (PL2)"))):
             if key in snap.limits:
                 group.add(self._limit_row(key, title))
@@ -188,20 +196,21 @@ class GearboxWindow(Adw.ApplicationWindow):
         value.add_css_class("heading")
         head.append(texts)
         head.append(value)
-        head.append(self._pin())
+        head.append(self._pin(key))
         scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, draw_value=False)
-        scale.connect("change-value", self._on_slide)
+        scale.connect("change-value", self._on_slide, key)
         box.append(head)
         box.append(scale)
         row.set_child(box)
         self.limit_widgets[key] = (scale, value, range_label)
         return row
 
-    def _switch_row(self, key, title, subtitle):
+    def _switch_row(self, key, title, subtitle, keepable=True):
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        switch.connect("notify::active", self._on_switch)
-        row.add_suffix(self._pin())
+        switch.connect("notify::active", self._on_switch, key)
+        if keepable:
+            row.add_suffix(self._pin(key))
         row.add_suffix(switch)
         row.set_activatable_widget(switch)
         self.switches[key] = switch
@@ -240,7 +249,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         for level, label in enumerate(names):
             toggles.add(Adw.Toggle(name=str(level), label=label))
         toggles.connect("notify::active-name", self._on_backlight)
-        row.add_suffix(self._pin())
+        row.add_suffix(self._pin("kbd_backlight"))
         row.add_suffix(toggles)
         self.backlight_toggles = toggles
         return row
@@ -293,7 +302,10 @@ class GearboxWindow(Adw.ApplicationWindow):
         if system.unit_active("thermald.service") is None:
             return None
         group = Adw.PreferencesGroup(title=_("Advanced"))
-        group.add(self._switch_row("thermald", _("Thermal daemon (thermald)"), _("Intel's thermal daemon")))
+        # No pin: turning thermald on or off already lasts across reboots.
+        group.add(self._switch_row("thermald", _("Thermal daemon (thermald)"),
+                                   _("Intel's thermal daemon. While on, it holds the CPU's power limit down."),
+                                   keepable=False))
         return group
 
     # --- values ---
@@ -305,7 +317,7 @@ class GearboxWindow(Adw.ApplicationWindow):
                 self.mode_buttons[snap.profile].set_active(True)
             for key, (scale, value, range_label) in self.limit_widgets.items():
                 limit = snap.limits.get(key)
-                if limit is not None:
+                if limit is not None and key not in self._slider_timers:
                     self._show_limit(key, limit, scale, value, range_label)
             for key, switch in self.switches.items():
                 state = system.unit_active("thermald.service") if key == "thermald" else snap.switches.get(key)
@@ -313,24 +325,22 @@ class GearboxWindow(Adw.ApplicationWindow):
                     switch.set_active(state)
             if self.backlight_toggles is not None and snap.backlight is not None:
                 self.backlight_toggles.set_active_name(str(snap.backlight))
-            # Nothing can be saved until the helper exists, so no setting is kept after reboot.
-            for pin in self.pins:
-                pin.set_active(False)
+            self._kept = snap.kept
+            for setting, pin in self.pins.items():
+                pin.set_active(setting in snap.kept)
             self._show_values(snap)
             self._show_wifi()
         finally:
             self._updating = False
 
     def _show_limit(self, key, limit, scale, value, range_label):
-        spec = (limit.min, limit.max, limit.default, limit.step)
+        spec = (limit.min, limit.max, limit.step)
         if self._limit_specs.get(key) != spec:
             self._limit_specs[key] = spec
             scale.set_range(limit.min, limit.max)
             scale.set_increments(limit.step, limit.step * 5)
-            scale.clear_marks()
-            scale.add_mark(limit.default, Gtk.PositionType.BOTTOM, None)
-            range_label.set_label(_("{min}–{max} W, default {default} W").format(
-                min=limit.min, max=limit.max, default=limit.default))
+            range_label.set_label(_("{min}–{max} W").format(min=limit.min, max=limit.max))
+        # A limit below the range (thermald's 35 W) still shows its real number; the slider stops at the minimum.
         scale.set_value(limit.value)
         value.set_label(_("{watts} W").format(watts=limit.value))
 
@@ -383,32 +393,76 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.wifi.bring_up(network.connection, done)
 
     def _on_backlight(self, toggles, _pspec):
-        if not self._updating:
-            self.backlight.set(int(toggles.get_active_name()), self._show_error)
+        if self._updating:
+            return
+        level = toggles.get_active_name()
+        if "kbd_backlight" in self._kept:
+            # Through the helper, so the level kept for the next boot follows the change.
+            self._change(["set", "kbd_backlight", level])
+        else:
+            self.backlight.set(int(level), self._show_error)
 
     def _show_error(self, message):
         self._notify(_("Couldn't change the backlight: {error}").format(error=message))
 
-    def _on_mode(self, button):
+    def _on_mode(self, button, mode):
         # Toggling one card also untoggles the old one: react only to the card being chosen.
         if not self._updating and button.get_active():
-            self._refuse()
+            self._change(["set", "mode", mode])
 
-    def _on_switch(self, _switch, _pspec):
+    def _on_switch(self, switch, _pspec, setting):
+        if self._updating:
+            return
+        if setting == "thermald":
+            self._change(["set", "thermald", "on" if switch.get_active() else "off"])
+        else:
+            self._change(["set", setting, "1" if switch.get_active() else "0"])
+
+    def _on_pin(self, button, setting):
         if not self._updating:
-            self._refuse()
+            self._change(["keep" if button.get_active() else "forget", setting])
 
-    def _on_pin(self, _button):
-        if not self._updating:
-            self._refuse()
+    def _on_slide(self, scale, _scroll, value, setting):
+        if not system.helper_installed():
+            self._notify(NO_HELPER)
+            return True  # keeps the slider where it is, so a drag needs no undoing
+        adjustment = scale.get_adjustment()
+        watts = round(min(max(value, adjustment.get_lower()), adjustment.get_upper()))
+        self.limit_widgets[setting][1].set_label(_("{watts} W").format(watts=watts))
+        if setting in self._slider_timers:
+            GLib.source_remove(self._slider_timers[setting])
+        else:
+            self._busy += 1
+        self._slider_timers[setting] = GLib.timeout_add(SLIDER_SETTLE_MS, self._send_limit, setting)
+        return False
 
-    def _on_slide(self, _scale, _scroll, _value):
-        # Returning True keeps the slider where it is, so a drag doesn't need undoing.
-        self._notify(NO_HELPER)
-        return True
+    def _send_limit(self, setting):
+        del self._slider_timers[setting]
+        self._busy -= 1
+        watts = round(self.limit_widgets[setting][0].get_value())
+        self._change(["set", setting, str(watts)])
+        return GLib.SOURCE_REMOVE
+
+    def _change(self, args):
+        """Asks the root helper for a change, then shows the real values again, whether it worked or not."""
+        if not system.helper_installed():
+            self._refuse()
+            return
+        # While the password prompt is open the 2-second refresh would flip the control back: hold it.
+        self._busy += 1
+
+        def done(status, message):
+            self._busy -= 1
+            if status == system.NOT_AUTHORIZED:
+                self._notify(_("Not changed: the password wasn't accepted."))
+            elif status not in (0, system.CANCELLED):
+                self._notify(_("Couldn't change it: {error}").format(error=message or status))
+            self._revert()
+
+        system.run_helper(args, done)
 
     def _refuse(self):
-        # Until the root helper exists nothing can write these settings: say so and show the real value again.
+        # Without the root helper nothing can write these settings: say so and show the real value again.
         self._notify(NO_HELPER)
         GLib.idle_add(self._revert)
 
@@ -429,7 +483,8 @@ class GearboxWindow(Adw.ApplicationWindow):
             self._toast = None
 
     def _tick(self):
-        self.refresh(self.reader.read())
+        if not self._busy:
+            self.refresh(self.reader.read())
         return GLib.SOURCE_CONTINUE
 
     def _on_close(self, _window):

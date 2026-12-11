@@ -14,8 +14,26 @@ From the repository root:
 
     python3 -m gearbox
 
-Until the root helper is installed (`/usr/local/libexec/gearbox-helper`, not built yet) the window shows the values
-but can only change the keyboard backlight.
+Without the root parts installed the window shows the values but can only change the keyboard backlight and Wi-Fi.
+
+## Install the root parts
+
+    sudo sh install.sh
+
+Installs the helper (`/usr/local/libexec/gearbox-helper`), the polkit rule (Gearbox asks for your password and
+remembers it for a few minutes), `/etc/gearbox` for the settings kept after reboot, and `gearbox-apply.service`,
+which applies them at boot. It also turns thermald off for good, because thermald holds the CPU's power limit down.
+
+    sudo sh uninstall.sh
+
+Removes all of it and turns thermald back on.
+
+The helper can be run by hand; its changes are logged under `journalctl -t gearbox-helper`:
+
+    pkexec /usr/local/libexec/gearbox-helper set pl1 90      # mode, pl1, pl2, conservation_mode, fn_lock,
+    pkexec /usr/local/libexec/gearbox-helper keep pl1        # usb_charging, kbd_backlight, thermald
+    pkexec /usr/local/libexec/gearbox-helper forget pl1
+    sudo /usr/local/libexec/gearbox-helper apply
 
 ## Wi-Fi list
 

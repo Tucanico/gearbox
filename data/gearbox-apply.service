@@ -1,0 +1,10 @@
+[Unit]
+Description=Gearbox: apply the hardware settings kept after reboot
+After=tlp.service thermald.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/gearbox-helper apply
+
+[Install]
+WantedBy=multi-user.target

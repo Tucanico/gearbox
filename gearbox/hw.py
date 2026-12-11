@@ -2,6 +2,7 @@
 
 Every path is relative to `root` so the tests can point it at a fake tree; the app uses "/".
 """
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,10 +16,14 @@ BATTERY = "sys/class/power_supply/BAT0"
 CHARGER = "sys/class/power_supply/ADP0"
 POWERCAP = "sys/class/powercap"
 CPUS = "sys/devices/system/cpu"
+KEPT = "etc/gearbox/settings.json"
 
-LIMIT_ATTRS = {"pl1": "ppt_pl1_spl", "pl2": "ppt_pl2_sppt"}
+# The sliders set the MMIO RAPL limits, the ones that actually hold the CPU back here; the firmware's own PL1/PL2
+# can't be written outside Custom mode, which this laptop never reaches, but they give the allowed range.
+LIMITS = {"pl1": ("ppt_pl1_spl", 0), "pl2": ("ppt_pl2_sppt", 1)}
+MMIO_ZONE = "intel-rapl-mmio:0"
 SWITCHES = ("conservation_mode", "fn_lock", "usb_charging")
-RAPL_ZONES = ("intel-rapl:0", "intel-rapl-mmio:0")
+RAPL_ZONES = ("intel-rapl:0", MMIO_ZONE)
 
 
 @dataclass
@@ -26,7 +31,6 @@ class Limit:
     value: int
     min: int
     max: int
-    default: int
     step: int
 
 
@@ -46,6 +50,7 @@ class Snapshot:
     cpu_mhz: int | None = None
     rapl_long: float | None = None
     rapl_short: float | None = None
+    kept: set[str] = field(default_factory=set)
 
 
 class Reader:
@@ -56,8 +61,8 @@ class Reader:
         s = Snapshot()
         s.profile = self._text(PROFILE)
         s.profiles = (self._text(PROFILE_CHOICES) or "").split()
-        for key, attr in LIMIT_ATTRS.items():
-            limit = self._limit(f"{FW_ATTRS}/{attr}")
+        for key, (attr, constraint) in LIMITS.items():
+            limit = self._limit(attr, constraint)
             if limit is not None:
                 s.limits[key] = limit
         for name in SWITCHES:
@@ -74,6 +79,7 @@ class Reader:
         s.fans = self._fans()
         s.cpu_mhz = self._cpu_mhz()
         s.rapl_long, s.rapl_short = self._rapl()
+        s.kept = self._kept()
         return s
 
     def _text(self, rel):
@@ -88,10 +94,20 @@ class Reader:
         except (TypeError, ValueError):
             return None
 
-    def _limit(self, rel):
-        values = [self._int(f"{rel}/{name}") for name in
-                  ("current_value", "min_value", "max_value", "default_value", "scalar_increment")]
-        return None if None in values else Limit(*values)
+    def _limit(self, attr, constraint):
+        microwatts = self._int(f"{POWERCAP}/{MMIO_ZONE}/constraint_{constraint}_power_limit_uw")
+        bounds = [self._int(f"{FW_ATTRS}/{attr}/{name}") for name in ("min_value", "max_value", "scalar_increment")]
+        if microwatts is None or None in bounds:
+            return None
+        return Limit(round(microwatts / 1_000_000), *bounds)
+
+    def _kept(self):
+        # Written by the root helper, readable by everyone: which settings are applied again at boot.
+        try:
+            data = json.loads(self._text(KEPT) or "{}")
+        except ValueError:
+            return set()
+        return set(data) if isinstance(data, dict) else set()
 
     def _hwmon(self, name):
         # hwmonN numbers follow probe order, which changes between boots: find the folder by its name.

@@ -1,0 +1,218 @@
+#!/usr/bin/python3 -I
+"""gearbox-helper: the only part of Gearbox that runs as root, through pkexec or at boot from
+gearbox-apply.service. It changes a fixed list of settings and nothing else: no path, file name or shell text ever
+comes from its arguments, and every value is checked against the setting's choices or its range.
+
+    gearbox-helper set <setting> <value>   change a setting now (and its kept value, if it is kept)
+    gearbox-helper keep <setting>          keep the setting's current value after reboot
+    gearbox-helper forget <setting>        stop keeping it
+    gearbox-helper apply                   write every kept value (run at boot)
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import syslog
+import tempfile
+from pathlib import Path
+
+# The command line always works on the real system. Only the tests call the functions below with a fake root.
+ROOT = Path("/")
+SYSTEMCTL = "/usr/bin/systemctl"
+SAVED = "etc/gearbox/settings.json"
+
+PROFILE = "sys/firmware/acpi/platform_profile"
+PROFILE_CHOICES = "sys/firmware/acpi/platform_profile_choices"
+FW = "sys/class/firmware-attributes/lenovo-wmi-other-0/attributes"
+MMIO = "sys/class/powercap/intel-rapl-mmio:0"
+IDEAPAD = "sys/bus/platform/devices/VPC2004:00"
+KBD = "sys/class/leds/platform::kbd_backlight"
+
+# "custom" is left out: the firmware refuses it (EINVAL) and Fn+Q never reaches it on this laptop.
+MODES = ("low-power", "balanced", "performance", "max-power")
+
+# The MMIO RAPL zone is what limits the CPU here (thermald held it at 35 W); the firmware's own PL1/PL2 can't be
+# written outside Custom mode (EBUSY). Its min and max are still the bounds the limits must stay within.
+SETTINGS = {
+    "mode": {"path": PROFILE, "choices": MODES},
+    "pl1": {"path": f"{MMIO}/constraint_0_power_limit_uw", "check": (f"{MMIO}/constraint_0_name", "long_term"),
+            "min": f"{FW}/ppt_pl1_spl/min_value", "max": f"{FW}/ppt_pl1_spl/max_value", "scale": 1_000_000},
+    "pl2": {"path": f"{MMIO}/constraint_1_power_limit_uw", "check": (f"{MMIO}/constraint_1_name", "short_term"),
+            "min": f"{FW}/ppt_pl2_sppt/min_value", "max": f"{FW}/ppt_pl2_sppt/max_value", "scale": 1_000_000},
+    "conservation_mode": {"path": f"{IDEAPAD}/conservation_mode", "choices": ("0", "1")},
+    "fn_lock": {"path": f"{IDEAPAD}/fn_lock", "choices": ("0", "1")},
+    "usb_charging": {"path": f"{IDEAPAD}/usb_charging", "choices": ("0", "1")},
+    "kbd_backlight": {"path": f"{KBD}/brightness", "max": f"{KBD}/max_brightness"},
+    # Enabling or disabling a unit already lasts across reboots, so thermald can't be kept.
+    "thermald": {"unit": "thermald.service", "choices": ("on", "off"), "keep": False},
+}
+# Mode first, limits last: the limits go on top of whatever the mode sets.
+APPLY_ORDER = ("mode", "conservation_mode", "fn_lock", "usb_charging", "kbd_backlight", "pl1", "pl2")
+
+WHOLE_NUMBER = re.compile(r"[0-9]{1,6}")  # ASCII digits only: str.isdigit() would accept other scripts
+
+
+class Refused(Exception):
+    pass
+
+
+def _read(root, rel):
+    return (root / rel).read_text().strip()
+
+
+def _bound(root, spec, key, default):
+    if key not in spec:
+        return default
+    try:
+        return int(_read(root, spec[key]))
+    except (OSError, ValueError) as error:
+        raise Refused(f"can't read the allowed range: {error}") from error
+
+
+def _spec(name, keep=False):
+    spec = SETTINGS.get(name)
+    if spec is None:
+        raise Refused(f"unknown setting: {name!r}")
+    if keep and not spec.get("keep", True):
+        raise Refused(f"{name} can't be kept: it already lasts across reboots")
+    return spec
+
+
+def validate(root, name, value):
+    """The value as it will be written, or Refused."""
+    spec = _spec(name)
+    if "choices" in spec:
+        choices = spec["choices"]
+        if name == "mode":
+            offered = _read(root, PROFILE_CHOICES).split()
+            choices = [choice for choice in choices if choice in offered]
+        if value not in choices:
+            raise Refused(f"{name} can't be {value!r}: choose one of {', '.join(choices)}")
+        return value
+    if not WHOLE_NUMBER.fullmatch(value):
+        raise Refused(f"{name} must be a whole number, not {value!r}")
+    low, high = _bound(root, spec, "min", 0), _bound(root, spec, "max", None)
+    number = int(value)
+    if not low <= number <= high:
+        raise Refused(f"{name} must be between {low} and {high}, not {number}")
+    return number
+
+
+def _write(root, name, value, run):
+    spec = SETTINGS[name]
+    if "unit" in spec:
+        action = ["enable", "--now"] if value == "on" else ["disable", "--now"]
+        run([SYSTEMCTL, *action, spec["unit"]], check=True, capture_output=True)
+        return
+    if "check" in spec:
+        rel, expected = spec["check"]
+        if _read(root, rel) != expected:
+            raise Refused(f"{name}: {rel} isn't {expected!r} on this machine")
+    (root / spec["path"]).write_text(str(value * spec.get("scale", 1)))
+
+
+def current(root, name):
+    spec = _spec(name, keep=True)
+    raw = _read(root, spec["path"])
+    return str(int(raw) // spec["scale"]) if "scale" in spec else raw
+
+
+def load_saved(root):
+    try:
+        data = json.loads((root / SAVED).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        # A damaged file must not stop the boot: start again from nothing kept.
+        syslog.syslog(syslog.LOG_WARNING, f"ignoring {SAVED}: {error}")
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: value for name, value in data.items() if name in APPLY_ORDER and isinstance(value, str)}
+
+
+def _store(root, saved):
+    path = root / SAVED
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings-")
+    with os.fdopen(fd, "w") as file:
+        json.dump(saved, file, indent=2, sort_keys=True)
+        file.write("\n")
+    # Readable by everyone: the window shows which settings are kept.
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def cmd_set(root, name, value, run):
+    _write(root, name, validate(root, name, value), run)
+    saved = load_saved(root)
+    if name in saved:
+        saved[name] = value
+        _store(root, saved)
+    return f"{name} set to {value}"
+
+
+def cmd_keep(root, name):
+    value = current(root, name)
+    validate(root, name, value)
+    saved = load_saved(root)
+    saved[name] = value
+    _store(root, saved)
+    return f"{name} kept at {value}"
+
+
+def cmd_forget(root, name):
+    _spec(name, keep=True)
+    saved = load_saved(root)
+    saved.pop(name, None)
+    _store(root, saved)
+    return f"{name} no longer kept"
+
+
+def cmd_apply(root, run):
+    """Writes every kept value; one that fails is logged and the rest still go on. Returns the failures."""
+    saved = load_saved(root)
+    failures = []
+    for name in APPLY_ORDER:
+        if name not in saved:
+            continue
+        try:
+            _write(root, name, validate(root, name, saved[name]), run)
+            syslog.syslog(f"applied {name} = {saved[name]}")
+        except (Refused, OSError, subprocess.CalledProcessError) as error:
+            failures.append(name)
+            syslog.syslog(syslog.LOG_ERR, f"couldn't apply {name} = {saved[name]!r}: {error}")
+    return failures
+
+
+def main(argv):
+    syslog.openlog("gearbox-helper")
+    who = f" (uid {os.environ['PKEXEC_UID']})" if os.environ.get("PKEXEC_UID", "").isdigit() else ""
+    try:
+        match argv:
+            case ["set", name, value]:
+                message = cmd_set(ROOT, name, value, subprocess.run)
+            case ["keep", name]:
+                message = cmd_keep(ROOT, name)
+            case ["forget", name]:
+                message = cmd_forget(ROOT, name)
+            case ["apply"]:
+                failures = cmd_apply(ROOT, subprocess.run)
+                return 1 if failures else 0
+            case _:
+                raise Refused("usage: gearbox-helper set <setting> <value> | keep <setting> | forget <setting> | apply")
+    except Refused as error:
+        syslog.syslog(syslog.LOG_WARNING, f"refused{who}: {error}")
+        print(error, file=sys.stderr)
+        return 2
+    except (OSError, subprocess.CalledProcessError) as error:
+        syslog.syslog(syslog.LOG_ERR, f"failed{who}: {error}")
+        print(f"couldn't change it: {error}", file=sys.stderr)
+        return 1
+    syslog.syslog(message + who)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

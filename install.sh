@@ -1,0 +1,31 @@
+#!/bin/sh
+# Installs Gearbox's root parts. Run it with: sudo sh install.sh
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run it with sudo: sudo sh install.sh" >&2
+    exit 1
+fi
+cd "$(dirname "$0")"
+
+echo "Installing the helper to /usr/local/libexec/gearbox-helper"
+install -d -o root -g root -m 0755 /usr/local/libexec
+install -o root -g root -m 0755 helper/gearbox-helper /usr/local/libexec/gearbox-helper
+
+echo "Installing the polkit rule (password, remembered for a few minutes)"
+install -o root -g root -m 0644 data/dev.tucanico.gearbox.helper.policy \
+    /usr/share/polkit-1/actions/dev.tucanico.gearbox.helper.policy
+
+echo "Creating /etc/gearbox for the settings kept after reboot"
+install -d -o root -g root -m 0755 /etc/gearbox
+
+echo "Installing and enabling gearbox-apply.service (applies the kept settings at boot)"
+install -o root -g root -m 0644 data/gearbox-apply.service /etc/systemd/system/gearbox-apply.service
+systemctl daemon-reload
+systemctl enable gearbox-apply.service
+
+# thermald holds the CPU's power limit down (35 W after a reboot); Gearbox sets the limit instead.
+echo "Turning thermald off for good (uninstall.sh turns it back on)"
+systemctl disable --now thermald.service
+
+echo "Done."

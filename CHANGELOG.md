@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-11 10:45 — feat(helper): root helper, boot service and install scripts
+
+Settings can now be changed and kept after reboot. `gearbox-helper` is the only part that runs as root (through
+pkexec, with a password remembered for a few minutes, or at boot from `gearbox-apply.service`). It changes a fixed
+list of settings, checks every value against its choices or range, never takes a path from its arguments, and logs
+each change to the journal; the kept values live in `/etc/gearbox/settings.json`. The tests on 11 Dec decided what the
+power-limit sliders control: the firmware's own PL1/PL2 can't be written outside Custom mode, and Custom can't be
+reached (writing it is refused, Fn+Q skips it), so the sliders set the MMIO RAPL limits, the ones thermald held at
+35 W, within the firmware's ranges (50 to 135 W, 60 to 210 W). The Custom card is gone for the same reason.
+`install.sh` turns thermald off for good (the user's choice) and `uninstall.sh` turns it back on and removes every
+file. The window calls the helper for every change and shows the real value again afterwards, whether it worked or
+not, and holds its 2-second refresh while a password prompt is open.
+
 ## 2026-12-11 10:33 — feat(network): Wi-Fi page replacing the five desktop launchers
 
 The user switched between access points with five desktop launchers, each running `nmcli connection up` on a saved
