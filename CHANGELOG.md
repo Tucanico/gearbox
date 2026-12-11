@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 10:26 — fix(ui): full colour controls instead of greyed out
+
+The window looked unlike the "Graphite red" prototype the user chose, because every control that needs root was
+disabled (GTK draws those faded, so the red mode card turned pale pink) and a grey banner sat on top. Now all
+controls stay in full colour and clickable, and the banner is gone. Until the helper exists, a click shows a short
+message and the control goes back to the real value. The same message-and-revert will be needed once the helper is
+there, for a cancelled password or a failed write.
+
 ## 2026-12-11 10:21 — feat(ui): Gearbox window, read-only for now
 
 First version of the window, from layout prototypes the user compared on screen: a sidebar (Performance, Battery,

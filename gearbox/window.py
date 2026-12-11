@@ -1,6 +1,4 @@
 """Gearbox's main window: a sidebar of sections whose values are re-read every few seconds."""
-import os
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -10,7 +8,6 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from . import hw, system  # noqa: E402
 from .i18n import _  # noqa: E402
 
-HELPER = "/usr/local/libexec/gearbox-helper"
 # Fn+Q changes the mode from the firmware side with no event to listen to, so the window polls.
 REFRESH_SECONDS = 2
 
@@ -30,13 +27,7 @@ BATTERY_STATUS = {
 }
 
 UNKNOWN = _("Unknown")
-
-
-def pin(sensitive):
-    button = Gtk.ToggleButton(icon_name="view-pin-symbolic", valign=Gtk.Align.CENTER,
-                              tooltip_text=_("Keep after reboot"), sensitive=sensitive)
-    button.add_css_class("flat")
-    return button
+NO_HELPER = _("Gearbox's helper isn't installed yet, so this can't be changed.")
 
 
 class GearboxWindow(Adw.ApplicationWindow):
@@ -45,12 +36,13 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.set_default_size(900, 640)
         self.set_size_request(360, 400)
         self.reader = reader or hw.Reader()
-        self.can_write = os.path.exists(HELPER)
         self._updating = False
+        self._toast = None
         self.mode_buttons = {}
         self.limit_widgets = {}
         self._limit_specs = {}
         self.switches = {}
+        self.pins = []
         self.values = {}
         self.backlight_toggles = None
         try:
@@ -106,9 +98,6 @@ class GearboxWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar(show_title=False)
         body = Adw.ToolbarView()
         body.add_top_bar(header)
-        body.add_top_bar(Adw.Banner(
-            title=_("Settings can't be changed yet: Gearbox's helper isn't installed."),
-            revealed=not self.can_write))
         body.set_content(stack)
         content.set_child(body)
         split.set_sidebar(Adw.NavigationPage(title=_("Gearbox"), child=side))
@@ -119,6 +108,14 @@ class GearboxWindow(Adw.ApplicationWindow):
         narrow.add_setter(header, "show-title", True)
         self.add_breakpoint(narrow)
         return split
+
+    def _pin(self):
+        button = Gtk.ToggleButton(icon_name="view-pin-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text=_("Keep after reboot"))
+        button.add_css_class("flat")
+        button.connect("toggled", self._on_pin)
+        self.pins.append(button)
+        return button
 
     @staticmethod
     def _page(groups):
@@ -136,7 +133,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         if not snap.profiles:
             group.add(Adw.ActionRow(title=_("Not available on this laptop")))
             return group
-        group.set_header_suffix(pin(self.can_write))
+        group.set_header_suffix(self._pin())
         cards = Gtk.FlowBox(homogeneous=True, min_children_per_line=2, max_children_per_line=5,
                             selection_mode=Gtk.SelectionMode.NONE, column_spacing=8, row_spacing=8)
         first = None
@@ -145,13 +142,14 @@ class GearboxWindow(Adw.ApplicationWindow):
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             inner.append(Gtk.Image(icon_name=icon, pixel_size=28))
             inner.append(Gtk.Label(label=label))
-            button = Gtk.ToggleButton(child=inner, sensitive=self.can_write)
+            button = Gtk.ToggleButton(child=inner)
             button.add_css_class("card")
             button.add_css_class("mode-card")
             if first is None:
                 first = button
             else:
                 button.set_group(first)
+            button.connect("toggled", self._on_mode)
             cards.append(Gtk.FlowBoxChild(child=button, focusable=False))
             self.mode_buttons[name] = button
         group.add(cards)
@@ -182,8 +180,9 @@ class GearboxWindow(Adw.ApplicationWindow):
         value.add_css_class("heading")
         head.append(texts)
         head.append(value)
-        head.append(pin(self.can_write))
-        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, draw_value=False, sensitive=self.can_write)
+        head.append(self._pin())
+        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, draw_value=False)
+        scale.connect("change-value", self._on_slide)
         box.append(head)
         box.append(scale)
         row.set_child(box)
@@ -192,8 +191,9 @@ class GearboxWindow(Adw.ApplicationWindow):
 
     def _switch_row(self, key, title, subtitle):
         row = Adw.ActionRow(title=title, subtitle=subtitle)
-        switch = Gtk.Switch(valign=Gtk.Align.CENTER, sensitive=self.can_write)
-        row.add_suffix(pin(self.can_write))
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        switch.connect("notify::active", self._on_switch)
+        row.add_suffix(self._pin())
         row.add_suffix(switch)
         row.set_activatable_widget(switch)
         self.switches[key] = switch
@@ -232,7 +232,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         for level, label in enumerate(names):
             toggles.add(Adw.Toggle(name=str(level), label=label))
         toggles.connect("notify::active-name", self._on_backlight)
-        row.add_suffix(pin(self.can_write))
+        row.add_suffix(self._pin())
         row.add_suffix(toggles)
         self.backlight_toggles = toggles
         return row
@@ -277,6 +277,9 @@ class GearboxWindow(Adw.ApplicationWindow):
                     switch.set_active(state)
             if self.backlight_toggles is not None and snap.backlight is not None:
                 self.backlight_toggles.set_active_name(str(snap.backlight))
+            # Nothing can be saved until the helper exists, so no setting is kept after reboot.
+            for pin in self.pins:
+                pin.set_active(False)
             self._show_values(snap)
         finally:
             self._updating = False
@@ -321,8 +324,46 @@ class GearboxWindow(Adw.ApplicationWindow):
             self.backlight.set(int(toggles.get_active_name()), self._show_error)
 
     def _show_error(self, message):
-        self.toasts.add_toast(Adw.Toast(
-            title=_("Couldn't change the backlight: {error}").format(error=message), use_markup=False))
+        self._notify(_("Couldn't change the backlight: {error}").format(error=message))
+
+    def _on_mode(self, button):
+        # Toggling one card also untoggles the old one: react only to the card being chosen.
+        if not self._updating and button.get_active():
+            self._refuse()
+
+    def _on_switch(self, _switch, _pspec):
+        if not self._updating:
+            self._refuse()
+
+    def _on_pin(self, _button):
+        if not self._updating:
+            self._refuse()
+
+    def _on_slide(self, _scale, _scroll, _value):
+        # Returning True keeps the slider where it is, so a drag doesn't need undoing.
+        self._notify(NO_HELPER)
+        return True
+
+    def _refuse(self):
+        # Until the root helper exists nothing can write these settings: say so and show the real value again.
+        self._notify(NO_HELPER)
+        GLib.idle_add(self._revert)
+
+    def _revert(self):
+        self.refresh(self.reader.read())
+        return GLib.SOURCE_REMOVE
+
+    def _notify(self, text):
+        # A slider drag asks many times a second; one toast with the same text is enough.
+        if self._toast is not None and self._toast.get_title() == text:
+            return
+        self._toast = Adw.Toast(title=text, use_markup=False)
+        self._toast.connect("dismissed", self._on_toast_dismissed)
+        self.toasts.add_toast(self._toast)
+
+    def _on_toast_dismissed(self, toast):
+        if self._toast is toast:
+            self._toast = None
 
     def _tick(self):
         self.refresh(self.reader.read())
