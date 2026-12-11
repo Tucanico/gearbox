@@ -1,13 +1,16 @@
 #!/usr/bin/python3 -I
-"""gearbox-helper: the only part of Gearbox that runs as root, through pkexec or at boot from
-gearbox-apply.service. It changes a fixed list of settings and nothing else: no path, file name or shell text ever
-comes from its arguments, and every value is checked against the setting's choices or its range.
+"""gearbox-helper: the only part of Gearbox that runs as root, through pkexec, at boot from gearbox-apply.service,
+or from a udev rule when the charger is plugged in. It changes a fixed list of settings and nothing else: no path,
+file name or shell text ever comes from its arguments, and every value is checked against the setting's choices or
+its range.
 
     gearbox-helper set <setting> <value> [<setting> <value> ...]
                                            change settings now, in that order (and their kept values, if kept)
     gearbox-helper keep <setting>          keep the setting's current value after reboot
     gearbox-helper forget <setting>        stop keeping it
     gearbox-helper apply                   write every kept value (run at boot)
+    gearbox-helper limits                  put PL1 and PL2 back to their kept values, or to standard (run when the
+                                           charger is plugged in)
 """
 import json
 import os
@@ -49,6 +52,9 @@ SETTINGS = {
     "thermald": {"unit": "thermald.service", "choices": ("on", "off"), "keep": False},
 }
 # Mode first, limits last: the limits go on top of whatever the mode sets.
+# The limits `limits` puts back when none are kept: the app's standard setup (gearbox/standard.py; a test keeps them
+# equal). The helper is installed on its own, so it can't import them.
+STANDARD_LIMITS = {"pl1": "90", "pl2": "90"}
 APPLY_ORDER = ("mode", "conservation_mode", "fn_lock", "usb_charging", "kbd_backlight", "pl1", "pl2")
 
 WHOLE_NUMBER = re.compile(r"[0-9]{1,6}")  # ASCII digits only: str.isdigit() would accept other scripts
@@ -190,6 +196,21 @@ def cmd_apply(root, run):
     return failures
 
 
+def cmd_limits(root, run):
+    """On battery, a mode switch makes the firmware set PL1 to 35 W, and nothing raises it again on the charger.
+    Writes the limits that differ from their kept (or standard) values; all are checked before any is written."""
+    saved = load_saved(root)
+    targets = {name: saved.get(name, standard) for name, standard in STANDARD_LIMITS.items()}
+    checked = {name: validate(root, name, value) for name, value in targets.items()}
+    changed = []
+    for name, value in targets.items():
+        before = current(root, name)
+        if before != value:
+            _write(root, name, checked[name], run)
+            changed.append(f"{name} {before} -> {value} W")
+    return f"limits put back: {', '.join(changed)}" if changed else "limits already in place"
+
+
 def main(argv):
     syslog.openlog("gearbox-helper")
     who = f" (uid {os.environ['PKEXEC_UID']})" if os.environ.get("PKEXEC_UID", "").isdigit() else ""
@@ -201,12 +222,14 @@ def main(argv):
                 message = cmd_keep(ROOT, name)
             case ["forget", name]:
                 message = cmd_forget(ROOT, name)
+            case ["limits"]:
+                message = cmd_limits(ROOT, subprocess.run)
             case ["apply"]:
                 failures = cmd_apply(ROOT, subprocess.run)
                 return 1 if failures else 0
             case _:
                 raise Refused("usage: gearbox-helper set <setting> <value> [<setting> <value> ...]"
-                              " | keep <setting> | forget <setting> | apply")
+                              " | keep <setting> | forget <setting> | apply | limits")
     except Refused as error:
         syslog.syslog(syslog.LOG_WARNING, f"refused{who}: {error}")
         print(error, file=sys.stderr)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 13:00 — fix(helper): put the power limits back when the charger is plugged in
+
+On battery, a mode switch makes the firmware set PL1 to 35 W, and it stayed there after plugging back in, so one mode
+change on battery left the laptop slow until someone noticed. The user chose to leave the firmware's 35 W on battery,
+which saves the battery, and to restore the limits on the charger. A udev rule, installed by `install.sh`, runs the
+new `gearbox-helper limits` when the charger is plugged in: it writes PL1 and PL2 back to their kept values, or to
+the standard 90 W, and logs what it changed. The helper keeps its own copy of the standard limits because it is
+installed on its own; a test keeps it equal to the app's.
+
 ## 2026-12-11 12:58 — feat(launcher): start Gearbox in the tray at login
 
 `install-launcher.sh` now also adds a login entry in `~/.config/autostart` that starts Gearbox with `--tray`, so the

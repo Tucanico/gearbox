@@ -46,7 +46,9 @@ the hwmon `coretemp` ("Package id 0"), battery from `/sys/class/power_supply/BAT
 - Switching modes on the charger leaves the MMIO limits alone. So does plugging or unplugging the charger.
 - On battery, a mode switch sets PL1 to 35 W (PL2 stays), and it stays at 35 W after the charger goes back in. Seen
   twice on 11 Dec: in the morning, and at 12:56 (unplug, Performance, Balanced, plug in: PL1 35 W). Unplugging and
-  plugging in alone (four times at 12:17) left it at 90 W, so the trigger is the mode switch on battery.
+  plugging in alone (four times at 12:17) left it at 90 W, so the trigger is the mode switch on battery. Gearbox
+  leaves the 35 W on battery (it saves the battery) and puts the limits back when the charger is plugged in: a udev
+  rule runs `gearbox-helper limits`, which writes the kept values, or the standard 90 W.
 
 ## thermald
 

@@ -24,6 +24,10 @@ install -o root -g root -m 0644 data/gearbox-apply.service /etc/systemd/system/g
 systemctl daemon-reload
 systemctl enable gearbox-apply.service
 
+echo "Installing the udev rule that puts the power limits back when the charger is plugged in"
+install -o root -g root -m 0644 data/90-gearbox.rules /etc/udev/rules.d/90-gearbox.rules
+udevadm control --reload
+
 # thermald holds the CPU's power limit down (35 W after a reboot); Gearbox sets the limit instead.
 echo "Turning thermald off for good (uninstall.sh turns it back on)"
 systemctl disable --now thermald.service

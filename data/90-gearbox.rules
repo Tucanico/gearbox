@@ -1,0 +1,4 @@
+# Gearbox: on battery, a mode switch makes the firmware set the CPU's sustained power limit (PL1) to 35 W, and it
+# stays there on the charger. When the charger is plugged in, the helper puts the limits back: to their kept values,
+# or to the standard 90 W.
+ACTION=="change", SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", ENV{POWER_SUPPLY_ONLINE}=="1", RUN+="/usr/local/libexec/gearbox-helper limits"

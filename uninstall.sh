@@ -12,6 +12,10 @@ systemctl disable gearbox-apply.service 2>/dev/null || true
 rm -f /etc/systemd/system/gearbox-apply.service
 systemctl daemon-reload
 
+echo "Removing the udev rule"
+rm -f /etc/udev/rules.d/90-gearbox.rules
+udevadm control --reload
+
 echo "Removing the helper, the polkit rule and the kept settings"
 rm -f /usr/local/libexec/gearbox-helper
 rm -f /usr/share/polkit-1/actions/dev.tucanico.gearbox.helper.policy

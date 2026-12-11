@@ -31,8 +31,9 @@ folder):
     sudo sh install.sh
 
 Installs the helper (`/usr/local/libexec/gearbox-helper`), the polkit rule (Gearbox asks for your password and
-remembers it for a few minutes), `/etc/gearbox` for the settings kept after reboot, and `gearbox-apply.service`,
-which applies them at boot. It also turns thermald off for good, because thermald holds the CPU's power limit down.
+remembers it for a few minutes), `/etc/gearbox` for the settings kept after reboot, `gearbox-apply.service`, which
+applies them at boot, and a udev rule (`/etc/udev/rules.d/90-gearbox.rules`) that puts the power limits back when
+the charger is plugged in. It also turns thermald off for good, because thermald holds the CPU's power limit down.
 
     sudo sh uninstall.sh
 
@@ -44,6 +45,7 @@ The helper can be run by hand; its changes are logged under `journalctl -t gearb
     pkexec /usr/local/libexec/gearbox-helper set pl1 90 pl2 90   # usb_charging, kbd_backlight, thermald
     pkexec /usr/local/libexec/gearbox-helper keep pl1
     pkexec /usr/local/libexec/gearbox-helper forget pl1
+    pkexec /usr/local/libexec/gearbox-helper limits          # PL1/PL2 back to kept values, or to 90 W
     sudo /usr/local/libexec/gearbox-helper apply
 
 ## Wi-Fi list

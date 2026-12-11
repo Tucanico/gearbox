@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from gearbox import standard
 from test_hw import build_tree
 
 HELPER_FILE = Path(__file__).resolve().parent.parent / "helper" / "gearbox-helper"
@@ -153,6 +154,24 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.cmd_apply(self.root, self.run_command), ["pl1"])
         self.assertEqual(self.read("sys/bus/platform/devices/VPC2004:00/fn_lock"), "1")
         self.assertEqual(self.commands, [])
+
+    def test_limits_go_back_to_standard(self):
+        self.assertEqual(helper.cmd_limits(self.root, self.run_command),
+                         "limits put back: pl1 35 -> 90 W, pl2 30 -> 90 W")
+        self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw"), "90000000")
+        self.assertEqual(self.read(f"{MMIO}/constraint_1_power_limit_uw"), "90000000")
+        self.assertEqual(helper.cmd_limits(self.root, self.run_command), "limits already in place")
+
+    def test_limits_go_back_to_their_kept_values(self):
+        self.set("pl1", "70")
+        helper.cmd_keep(self.root, "pl1")
+        (self.root / MMIO / "constraint_0_power_limit_uw").write_text("35000000\n")  # as the firmware leaves it
+        helper.cmd_limits(self.root, self.run_command)
+        self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw"), "70000000")
+        self.assertEqual(self.read(f"{MMIO}/constraint_1_power_limit_uw"), "90000000")
+
+    def test_the_helpers_standard_limits_are_the_apps(self):
+        self.assertEqual(helper.STANDARD_LIMITS, {name: standard.STANDARD[name] for name in standard.LIMITS})
 
     def test_a_damaged_saved_file_counts_as_nothing_kept(self):
         (self.root / "etc/gearbox").mkdir(parents=True)
