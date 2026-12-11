@@ -1,0 +1,22 @@
+/* Graphite red, light */
+:root {
+  --window-bg-color: #f2f3f5;
+  --window-fg-color: #17191d;
+  --view-bg-color: #ffffff;
+  --view-fg-color: #17191d;
+  --headerbar-bg-color: #f2f3f5;
+  --headerbar-fg-color: #17191d;
+  --headerbar-backdrop-color: #f2f3f5;
+  --headerbar-shade-color: rgba(0, 0, 0, 0.08);
+  --sidebar-bg-color: #e1e4e8;
+  --sidebar-fg-color: #24272c;
+  --sidebar-backdrop-color: #e1e4e8;
+  --sidebar-shade-color: rgba(0, 0, 0, 0.08);
+  --card-bg-color: #ffffff;
+  --card-fg-color: #17191d;
+  --popover-bg-color: #ffffff;
+  --dialog-bg-color: #ffffff;
+  --accent-bg-color: #d42a36;
+  --accent-fg-color: #ffffff;
+  --accent-color: #b3202b;
+}

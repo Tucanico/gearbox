@@ -1,0 +1,333 @@
+"""Gearbox's main window: a sidebar of sections whose values are re-read every few seconds."""
+import os
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
+
+from . import hw, system  # noqa: E402
+from .i18n import _  # noqa: E402
+
+HELPER = "/usr/local/libexec/gearbox-helper"
+# Fn+Q changes the mode from the firmware side with no event to listen to, so the window polls.
+REFRESH_SECONDS = 2
+
+MODES = {
+    "low-power": (_("Quiet"), "power-profile-power-saver-symbolic"),
+    "balanced": (_("Balanced"), "power-profile-balanced-symbolic"),
+    "performance": (_("Performance"), "power-profile-performance-symbolic"),
+    "max-power": (_("Extreme"), "speedometer-symbolic"),
+    "custom": (_("Custom"), "emblem-system-symbolic"),
+}
+
+BATTERY_STATUS = {
+    "Charging": _("Charging"),
+    "Discharging": _("Discharging"),
+    "Full": _("Full"),
+    "Not charging": _("Not charging"),
+}
+
+UNKNOWN = _("Unknown")
+
+
+def pin(sensitive):
+    button = Gtk.ToggleButton(icon_name="view-pin-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text=_("Keep after reboot"), sensitive=sensitive)
+    button.add_css_class("flat")
+    return button
+
+
+class GearboxWindow(Adw.ApplicationWindow):
+    def __init__(self, app, reader=None):
+        super().__init__(application=app, title=_("Gearbox"))
+        self.set_default_size(900, 640)
+        self.set_size_request(360, 400)
+        self.reader = reader or hw.Reader()
+        self.can_write = os.path.exists(HELPER)
+        self._updating = False
+        self.mode_buttons = {}
+        self.limit_widgets = {}
+        self._limit_specs = {}
+        self.switches = {}
+        self.values = {}
+        self.backlight_toggles = None
+        try:
+            self.backlight = system.Backlight()
+        except GLib.Error:
+            self.backlight = None
+
+        snap = self.reader.read()
+        self.toasts = Adw.ToastOverlay(child=self._build(snap))
+        self.set_content(self.toasts)
+        self.refresh(snap)
+        self._timer = GLib.timeout_add_seconds(REFRESH_SECONDS, self._tick)
+        self.connect("close-request", self._on_close)
+
+    # --- layout ---
+
+    def _build(self, snap):
+        sections = [
+            (_("Performance"), "power-profile-performance-symbolic",
+             [self._group_mode(snap), self._group_limits(snap)]),
+            (_("Battery"), "battery-symbolic", [self._group_battery(snap)]),
+            (_("Keyboard"), "input-keyboard-symbolic", [self._group_keyboard(snap), self._group_other(snap)]),
+            (_("Status"), "utilities-system-monitor-symbolic", [self._group_status()]),
+            (_("Advanced"), "applications-engineering-symbolic", [self._group_advanced()]),
+        ]
+        stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.sidebar = Gtk.ListBox()
+        self.sidebar.add_css_class("navigation-sidebar")
+        for title, icon, groups in sections:
+            stack.add_named(self._page(groups), title)
+            entry = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6)
+            entry.append(Gtk.Image(icon_name=icon))
+            entry.append(Gtk.Label(label=title, xalign=0))
+            self.sidebar.append(entry)
+
+        split = Adw.NavigationSplitView(max_sidebar_width=220)
+        content = Adw.NavigationPage(title=sections[0][0])
+
+        def on_selected(_listbox, row):
+            if row is not None:
+                title = sections[row.get_index()][0]
+                stack.set_visible_child_name(title)
+                content.set_title(title)
+
+        self.sidebar.connect("row-selected", on_selected)
+        self.sidebar.connect("row-activated", lambda *_args: split.set_show_content(True))
+        self.sidebar.select_row(self.sidebar.get_row_at_index(0))
+
+        side = Adw.ToolbarView()
+        side.add_top_bar(Adw.HeaderBar(title_widget=Adw.WindowTitle(title=_("Gearbox"))))
+        side.set_content(Gtk.ScrolledWindow(child=self.sidebar, hscrollbar_policy=Gtk.PolicyType.NEVER))
+
+        header = Adw.HeaderBar(show_title=False)
+        body = Adw.ToolbarView()
+        body.add_top_bar(header)
+        body.add_top_bar(Adw.Banner(
+            title=_("Settings can't be changed yet: Gearbox's helper isn't installed."),
+            revealed=not self.can_write))
+        body.set_content(stack)
+        content.set_child(body)
+        split.set_sidebar(Adw.NavigationPage(title=_("Gearbox"), child=side))
+        split.set_content(content)
+
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 500sp"))
+        narrow.add_setter(split, "collapsed", True)
+        narrow.add_setter(header, "show-title", True)
+        self.add_breakpoint(narrow)
+        return split
+
+    @staticmethod
+    def _page(groups):
+        # Not Adw.PreferencesPage: its fixed width (about 550 px here) is too narrow for five mode cards in a row.
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
+                      margin_top=24, margin_bottom=24, margin_start=12, margin_end=12)
+        for group in groups:
+            if group is not None:
+                box.append(group)
+        clamp = Adw.Clamp(maximum_size=640, tightening_threshold=480, child=box)
+        return Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER)
+
+    def _group_mode(self, snap):
+        group = Adw.PreferencesGroup(title=_("Mode"), description=_("Fn+Q switches it too."))
+        if not snap.profiles:
+            group.add(Adw.ActionRow(title=_("Not available on this laptop")))
+            return group
+        group.set_header_suffix(pin(self.can_write))
+        cards = Gtk.FlowBox(homogeneous=True, min_children_per_line=2, max_children_per_line=5,
+                            selection_mode=Gtk.SelectionMode.NONE, column_spacing=8, row_spacing=8)
+        first = None
+        for name in snap.profiles:
+            label, icon = MODES.get(name, (name, "emblem-system-symbolic"))
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            inner.append(Gtk.Image(icon_name=icon, pixel_size=28))
+            inner.append(Gtk.Label(label=label))
+            button = Gtk.ToggleButton(child=inner, sensitive=self.can_write)
+            button.add_css_class("card")
+            button.add_css_class("mode-card")
+            if first is None:
+                first = button
+            else:
+                button.set_group(first)
+            cards.append(Gtk.FlowBoxChild(child=button, focusable=False))
+            self.mode_buttons[name] = button
+        group.add(cards)
+        return group
+
+    def _group_limits(self, snap):
+        group = Adw.PreferencesGroup(title=_("Power limits"), description=_("The firmware's limits for the CPU."))
+        for key, title in (("pl1", _("Sustained (PL1)")), ("pl2", _("Boost (PL2)"))):
+            if key in snap.limits:
+                group.add(self._limit_row(key, title))
+        if not self.limit_widgets:
+            group.add(Adw.ActionRow(title=_("Not available on this laptop")))
+        return group
+
+    def _limit_row(self, key, title):
+        row = Adw.PreferencesRow(activatable=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      margin_top=10, margin_bottom=8, margin_start=12, margin_end=12)
+        head = Gtk.Box(spacing=12)
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        texts.append(Gtk.Label(label=title, xalign=0))
+        range_label = Gtk.Label(xalign=0)
+        range_label.add_css_class("dim-label")
+        range_label.add_css_class("caption")
+        texts.append(range_label)
+        value = Gtk.Label(valign=Gtk.Align.CENTER)
+        value.add_css_class("numeric")
+        value.add_css_class("heading")
+        head.append(texts)
+        head.append(value)
+        head.append(pin(self.can_write))
+        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, draw_value=False, sensitive=self.can_write)
+        box.append(head)
+        box.append(scale)
+        row.set_child(box)
+        self.limit_widgets[key] = (scale, value, range_label)
+        return row
+
+    def _switch_row(self, key, title, subtitle):
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER, sensitive=self.can_write)
+        row.add_suffix(pin(self.can_write))
+        row.add_suffix(switch)
+        row.set_activatable_widget(switch)
+        self.switches[key] = switch
+        return row
+
+    def _value_row(self, key, title, subtitle=None):
+        row = Adw.ActionRow(title=title, subtitle=subtitle or "")
+        label = Gtk.Label()
+        label.add_css_class("numeric")
+        label.add_css_class("dim-label")
+        row.add_suffix(label)
+        self.values[key] = (row, label)
+        return row
+
+    def _group_battery(self, snap):
+        group = Adw.PreferencesGroup(title=_("Battery"))
+        if "conservation_mode" in snap.switches:
+            group.add(self._switch_row("conservation_mode", _("Conservation mode"),
+                                       _("Stops charging at about 80%")))
+        group.add(self._value_row("battery", _("Charge")))
+        group.add(self._value_row("charger", _("Charger")))
+        return group
+
+    def _group_keyboard(self, snap):
+        group = Adw.PreferencesGroup(title=_("Keyboard"))
+        if "fn_lock" in snap.switches:
+            group.add(self._switch_row("fn_lock", _("Fn lock"), _("F1 to F12 act without holding Fn")))
+        if snap.backlight_max:
+            group.add(self._backlight_row(snap.backlight_max))
+        return group
+
+    def _backlight_row(self, maximum):
+        row = Adw.ActionRow(title=_("Backlight"))
+        toggles = Adw.ToggleGroup(valign=Gtk.Align.CENTER, sensitive=self.backlight is not None)
+        names = [_("Off"), _("Low"), _("High")] if maximum == 2 else [str(i) for i in range(maximum + 1)]
+        for level, label in enumerate(names):
+            toggles.add(Adw.Toggle(name=str(level), label=label))
+        toggles.connect("notify::active-name", self._on_backlight)
+        row.add_suffix(pin(self.can_write))
+        row.add_suffix(toggles)
+        self.backlight_toggles = toggles
+        return row
+
+    def _group_other(self, snap):
+        if "usb_charging" not in snap.switches:
+            return None
+        group = Adw.PreferencesGroup(title=_("Other"))
+        group.add(self._switch_row("usb_charging", _("USB charging while off"),
+                                   _("Lets a USB port charge devices while the laptop is off")))
+        return group
+
+    def _group_status(self):
+        group = Adw.PreferencesGroup(title=_("Status"))
+        group.add(self._value_row("temp", _("CPU temperature")))
+        group.add(self._value_row("fans", _("Fans")))
+        group.add(self._value_row("clock", _("CPU clock"), _("Average of all cores")))
+        group.add(self._value_row("rapl", _("Power limit in force"), _("Sustained / short-term")))
+        return group
+
+    def _group_advanced(self):
+        if system.unit_active("thermald.service") is None:
+            return None
+        group = Adw.PreferencesGroup(title=_("Advanced"))
+        group.add(self._switch_row("thermald", _("Thermal daemon (thermald)"), _("Intel's thermal daemon")))
+        return group
+
+    # --- values ---
+
+    def refresh(self, snap):
+        self._updating = True
+        try:
+            if snap.profile in self.mode_buttons:
+                self.mode_buttons[snap.profile].set_active(True)
+            for key, (scale, value, range_label) in self.limit_widgets.items():
+                limit = snap.limits.get(key)
+                if limit is not None:
+                    self._show_limit(key, limit, scale, value, range_label)
+            for key, switch in self.switches.items():
+                state = system.unit_active("thermald.service") if key == "thermald" else snap.switches.get(key)
+                if state is not None:
+                    switch.set_active(state)
+            if self.backlight_toggles is not None and snap.backlight is not None:
+                self.backlight_toggles.set_active_name(str(snap.backlight))
+            self._show_values(snap)
+        finally:
+            self._updating = False
+
+    def _show_limit(self, key, limit, scale, value, range_label):
+        spec = (limit.min, limit.max, limit.default, limit.step)
+        if self._limit_specs.get(key) != spec:
+            self._limit_specs[key] = spec
+            scale.set_range(limit.min, limit.max)
+            scale.set_increments(limit.step, limit.step * 5)
+            scale.clear_marks()
+            scale.add_mark(limit.default, Gtk.PositionType.BOTTOM, None)
+            range_label.set_label(_("{min}–{max} W, default {default} W").format(
+                min=limit.min, max=limit.max, default=limit.default))
+        scale.set_value(limit.value)
+        value.set_label(_("{watts} W").format(watts=limit.value))
+
+    def _show_values(self, snap):
+        def show(key, text, subtitle=None):
+            row, label = self.values[key]
+            label.set_label(text)
+            if subtitle is not None:
+                row.set_subtitle(subtitle)
+
+        show("battery", UNKNOWN if snap.battery is None else _("{percent}%").format(percent=snap.battery),
+             BATTERY_STATUS.get(snap.battery_status, snap.battery_status or ""))
+        show("charger", UNKNOWN if snap.charger is None else (_("Plugged in") if snap.charger else _("Unplugged")))
+        show("temp", UNKNOWN if snap.cpu_temp is None else _("{degrees:.0f} °C").format(degrees=snap.cpu_temp))
+        show("fans", _("{speeds} rpm").format(speeds=" / ".join(map(str, snap.fans))) if snap.fans else UNKNOWN)
+        show("clock", UNKNOWN if snap.cpu_mhz is None else _("{ghz:.1f} GHz").format(ghz=snap.cpu_mhz / 1000))
+        if snap.rapl_long is None:
+            show("rapl", UNKNOWN)
+        elif snap.rapl_short is None:
+            show("rapl", _("{watts:.0f} W").format(watts=snap.rapl_long))
+        else:
+            show("rapl", _("{long:.0f} / {short:.0f} W").format(long=snap.rapl_long, short=snap.rapl_short))
+
+    # --- events ---
+
+    def _on_backlight(self, toggles, _pspec):
+        if not self._updating:
+            self.backlight.set(int(toggles.get_active_name()), self._show_error)
+
+    def _show_error(self, message):
+        self.toasts.add_toast(Adw.Toast(
+            title=_("Couldn't change the backlight: {error}").format(error=message), use_markup=False))
+
+    def _tick(self):
+        self.refresh(self.reader.read())
+        return GLib.SOURCE_CONTINUE
+
+    def _on_close(self, _window):
+        GLib.source_remove(self._timer)
+        return False

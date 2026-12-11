@@ -1,0 +1,12 @@
+.mode-card {
+  padding: 14px 6px;
+}
+
+.mode-card:checked {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+.mode-card:checked image {
+  color: var(--accent-fg-color);
+}
