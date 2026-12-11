@@ -4,7 +4,8 @@
 - After a reboot: the kept settings are back with no 35 W cap (RAPL limits and MHz under load)
 - After suspend and resume: do the MMIO limits survive? If not, re-apply then too (a resume hook). Plugging and
   unplugging the charger leaves them alone (11 Dec)
-- After `sudo sh install.sh`: on battery switch modes, plug in, and PL1 is back at 90 W (journal: "limits put back")
+- Charger rule: it runs on plug-in (13:15, "limits already in place"); still to see it put back a 35 W PL1 (on
+  battery switch to Performance, then plug in)
 - With conservation mode on, the battery stops charging near 80%
 - A Fn+Q change shows in the window within a few seconds
 - After `sudo sh uninstall.sh`, none of its files are left behind
