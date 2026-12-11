@@ -3,7 +3,8 @@
 gearbox-apply.service. It changes a fixed list of settings and nothing else: no path, file name or shell text ever
 comes from its arguments, and every value is checked against the setting's choices or its range.
 
-    gearbox-helper set <setting> <value>   change a setting now (and its kept value, if it is kept)
+    gearbox-helper set <setting> <value> [<setting> <value> ...]
+                                           change settings now, in that order (and their kept values, if kept)
     gearbox-helper keep <setting>          keep the setting's current value after reboot
     gearbox-helper forget <setting>        stop keeping it
     gearbox-helper apply                   write every kept value (run at boot)
@@ -82,6 +83,10 @@ def _spec(name, keep=False):
 def validate(root, name, value):
     """The value as it will be written, or Refused."""
     spec = _spec(name)
+    if "check" in spec:
+        rel, expected = spec["check"]
+        if _read(root, rel) != expected:
+            raise Refused(f"{name}: {rel} isn't {expected!r} on this machine")
     if "choices" in spec:
         choices = spec["choices"]
         if name == "mode":
@@ -105,10 +110,6 @@ def _write(root, name, value, run):
         action = ["enable", "--now"] if value == "on" else ["disable", "--now"]
         run([SYSTEMCTL, *action, spec["unit"]], check=True, capture_output=True)
         return
-    if "check" in spec:
-        rel, expected = spec["check"]
-        if _read(root, rel) != expected:
-            raise Refused(f"{name}: {rel} isn't {expected!r} on this machine")
     (root / spec["path"]).write_text(str(value * spec.get("scale", 1)))
 
 
@@ -144,13 +145,16 @@ def _store(root, saved):
     os.replace(tmp, path)
 
 
-def cmd_set(root, name, value, run):
-    _write(root, name, validate(root, name, value), run)
-    saved = load_saved(root)
-    if name in saved:
-        saved[name] = value
-        _store(root, saved)
-    return f"{name} set to {value}"
+def cmd_set(root, changes, run):
+    """Writes each (setting, value) in order. All are checked first, so one refused value changes nothing."""
+    checked = [(name, value, validate(root, name, value)) for name, value in changes]
+    for name, value, written in checked:
+        _write(root, name, written, run)
+        saved = load_saved(root)
+        if name in saved:
+            saved[name] = value
+            _store(root, saved)
+    return ", ".join(f"{name} set to {value}" for name, value in changes)
 
 
 def cmd_keep(root, name):
@@ -191,8 +195,8 @@ def main(argv):
     who = f" (uid {os.environ['PKEXEC_UID']})" if os.environ.get("PKEXEC_UID", "").isdigit() else ""
     try:
         match argv:
-            case ["set", name, value]:
-                message = cmd_set(ROOT, name, value, subprocess.run)
+            case ["set", *pairs] if pairs and len(pairs) % 2 == 0:
+                message = cmd_set(ROOT, list(zip(pairs[::2], pairs[1::2])), subprocess.run)
             case ["keep", name]:
                 message = cmd_keep(ROOT, name)
             case ["forget", name]:
@@ -201,7 +205,8 @@ def main(argv):
                 failures = cmd_apply(ROOT, subprocess.run)
                 return 1 if failures else 0
             case _:
-                raise Refused("usage: gearbox-helper set <setting> <value> | keep <setting> | forget <setting> | apply")
+                raise Refused("usage: gearbox-helper set <setting> <value> [<setting> <value> ...]"
+                              " | keep <setting> | forget <setting> | apply")
     except Refused as error:
         syslog.syslog(syslog.LOG_WARNING, f"refused{who}: {error}")
         print(error, file=sys.stderr)

@@ -32,7 +32,7 @@ class HelperTest(unittest.TestCase):
         self.commands.append(args)
 
     def set(self, name, value):
-        return helper.cmd_set(self.root, name, value, self.run_command)
+        return helper.cmd_set(self.root, [(name, value)], self.run_command)
 
     def read(self, rel):
         return (self.root / rel).read_text()
@@ -84,6 +84,29 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.read("sys/bus/platform/devices/VPC2004:00/fn_lock"), "1")
         with self.assertRaises(helper.Refused):
             self.set("fn_lock", "2")
+
+    def test_several_settings_in_one_call_go_in_order(self):
+        helper.cmd_set(self.root, [("thermald", "off"), ("pl1", "90"), ("pl2", "90")], self.run_command)
+        self.assertEqual(self.commands, [[helper.SYSTEMCTL, "disable", "--now", "thermald.service"]])
+        self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw"), "90000000")
+        self.assertEqual(self.read(f"{MMIO}/constraint_1_power_limit_uw"), "90000000")
+
+    def test_one_refused_value_changes_nothing(self):
+        for bad in (("pl2", "500"), ("brightness", "1")):
+            with self.subTest(bad=bad), self.assertRaises(helper.Refused):
+                helper.cmd_set(self.root, [("thermald", "off"), ("pl1", "90"), bad], self.run_command)
+        (self.root / MMIO / "constraint_1_name").write_text("long_term\n")
+        with self.assertRaises(helper.Refused):
+            helper.cmd_set(self.root, [("fn_lock", "1"), ("pl2", "90")], self.run_command)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw").strip(), "35000000")
+        self.assertEqual(self.read("sys/bus/platform/devices/VPC2004:00/fn_lock").strip(), "0")
+
+    def test_set_needs_whole_pairs(self):
+        with mock.patch("sys.stderr"):
+            self.assertEqual(helper.main(["set"]), 2)
+            self.assertEqual(helper.main(["set", "pl1"]), 2)
+            self.assertEqual(helper.main(["set", "fn_lock", "1", "pl1"]), 2)
 
     def test_thermald_goes_through_systemctl_and_cant_be_kept(self):
         self.set("thermald", "off")

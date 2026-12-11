@@ -7,7 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from . import hw, netconfig, system  # noqa: E402
+from . import hw, netconfig, standard, system  # noqa: E402
 from .i18n import _  # noqa: E402
 
 # Fn+Q changes the mode from the firmware side with no event to listen to, so the window polls.
@@ -43,7 +43,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         self._updating = False
         self._busy = 0
         self._toast = None
-        self._kept = set()
+        self._kept = {}
         self._slider_timers = {}
         self.mode_buttons = {}
         self.limit_widgets = {}
@@ -53,6 +53,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.values = {}
         self.backlight_toggles = None
         self.wifi_rows = {}
+        self.networks = []
         try:
             self.backlight = system.Backlight()
         except GLib.Error:
@@ -72,14 +73,20 @@ class GearboxWindow(Adw.ApplicationWindow):
     # --- layout ---
 
     def _build(self, snap):
+        values = standard.current(snap, system.unit_active("thermald.service"))
+        # Each page's reset group comes after its other groups: the Wi-Fi one needs the list _group_wifi reads.
         sections = [
             (_("Performance"), "power-profile-performance-symbolic",
-             [self._group_mode(snap), self._group_limits(snap)]),
-            (_("Battery"), "battery-symbolic", [self._group_battery(snap)]),
-            (_("Keyboard"), "input-keyboard-symbolic", [self._group_keyboard(snap), self._group_other(snap)]),
-            (_("Network"), "network-wireless-symbolic", [self._group_wifi()]),
+             [self._group_mode(snap), self._group_limits(snap), self._group_reset(values, ("mode", "pl1", "pl2"))]),
+            (_("Battery"), "battery-symbolic",
+             [self._group_battery(snap), self._group_reset(values, ("conservation_mode",))]),
+            (_("Keyboard"), "input-keyboard-symbolic",
+             [self._group_keyboard(snap), self._group_other(snap),
+              self._group_reset(values, ("fn_lock", "kbd_backlight", "usb_charging"))]),
+            (_("Network"), "network-wireless-symbolic", [self._group_wifi(), self._group_wifi_reset()]),
             (_("Status"), "utilities-system-monitor-symbolic", [self._group_status()]),
-            (_("Advanced"), "applications-engineering-symbolic", [self._group_advanced()]),
+            (_("Advanced"), "applications-engineering-symbolic",
+             [self._group_advanced(), self._group_reset(values, ("thermald",))]),
         ]
         stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.sidebar = Gtk.ListBox()
@@ -277,6 +284,7 @@ class GearboxWindow(Adw.ApplicationWindow):
             group.add(Adw.ActionRow(title=_("No connections set up"),
                                     subtitle=_("Add them to {path}.").format(path=path)))
             return group
+        self.networks = networks
         for network in networks:
             row = Adw.ActionRow(title=network.label, activatable=True)
             row.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
@@ -289,6 +297,21 @@ class GearboxWindow(Adw.ApplicationWindow):
             group.add(row)
             self.wifi_rows[network.connection] = (row, tick, spinner)
         return group
+
+    def _reset_group(self, handler, *args):
+        group = Adw.PreferencesGroup()
+        row = Adw.ButtonRow(title=_("Reset to standard"), start_icon_name="edit-undo-symbolic")
+        row.connect("activated", handler, *args)
+        group.add(row)
+        return group
+
+    def _group_reset(self, values, settings):
+        if not any(name in values for name in settings):
+            return None
+        return self._reset_group(self._on_reset, settings)
+
+    def _group_wifi_reset(self):
+        return self._reset_group(self._on_reset_wifi) if self.networks else None
 
     def _group_status(self):
         group = Adw.PreferencesGroup(title=_("Status"))
@@ -376,7 +399,7 @@ class GearboxWindow(Adw.ApplicationWindow):
 
     # --- events ---
 
-    def _on_wifi(self, _row, network):
+    def _on_wifi(self, _row, network, undo=None):
         if network.connection in self.wifi.active():
             return
         spinner = self.wifi_rows[network.connection][2]
@@ -385,7 +408,7 @@ class GearboxWindow(Adw.ApplicationWindow):
         def done(error):
             spinner.set_visible(False)
             if error is None:
-                self._notify(_("Connected to {label}").format(label=network.label))
+                self._notify(_("Connected to {label}").format(label=network.label), undo)
             else:
                 self._notify(_("Couldn't connect to {label}: {error}").format(label=network.label, error=error))
             self._show_wifi()
@@ -395,12 +418,7 @@ class GearboxWindow(Adw.ApplicationWindow):
     def _on_backlight(self, toggles, _pspec):
         if self._updating:
             return
-        level = toggles.get_active_name()
-        if "kbd_backlight" in self._kept:
-            # Through the helper, so the level kept for the next boot follows the change.
-            self._change(["set", "kbd_backlight", level])
-        else:
-            self.backlight.set(int(level), self._show_error)
+        self._send([("kbd_backlight", toggles.get_active_name())])
 
     def _show_error(self, message):
         self._notify(_("Couldn't change the backlight: {error}").format(error=message))
@@ -413,8 +431,11 @@ class GearboxWindow(Adw.ApplicationWindow):
     def _on_switch(self, switch, _pspec, setting):
         if self._updating:
             return
-        if setting == "thermald":
-            self._change(["set", "thermald", "on" if switch.get_active() else "off"])
+        if setting == "thermald" and switch.get_active():
+            self._change(["set", "thermald", "on"])
+        elif setting == "thermald":
+            snap, values = self._fresh()
+            self._send([("thermald", "off"), *standard.limits_back(values, snap.kept)])
         else:
             self._change(["set", setting, "1" if switch.get_active() else "0"])
 
@@ -443,7 +464,42 @@ class GearboxWindow(Adw.ApplicationWindow):
         self._change(["set", setting, str(watts)])
         return GLib.SOURCE_REMOVE
 
-    def _change(self, args):
+    def _on_reset(self, _row, settings):
+        snap, values = self._fresh()
+        changes = standard.reset(settings, values, snap.kept)
+        if not changes:
+            self._notify(_("Already on the standard setup."))
+            return
+        undo = standard.undo(changes, values)
+        self._send(changes, lambda: self._notify(_("Back to the standard setup."), lambda: self._send(undo)))
+
+    def _on_reset_wifi(self, _row):
+        first, active = self.networks[0], self.wifi.active()
+        if first.connection in active:
+            self._notify(_("Already on the standard setup."))
+            return
+        previous = next((network for network in self.networks if network.connection in active), None)
+        self._on_wifi(None, first, previous and (lambda: self._on_wifi(None, previous)))
+
+    def _fresh(self):
+        snap = self.reader.read()
+        return snap, standard.current(snap, system.unit_active("thermald.service"))
+
+    def _send(self, changes, on_success=None):
+        """Makes the (setting, value) changes with one password prompt at most. The backlight goes through UPower,
+        which needs none, unless it is kept: then through the helper, so the kept level follows the change."""
+        rest = []
+        for name, value in changes:
+            if name == "kbd_backlight" and name not in self._kept and self.backlight is not None:
+                self.backlight.set(int(value), self._show_error)
+            else:
+                rest.append((name, value))
+        if rest:
+            self._change(["set", *(item for change in rest for item in change)], on_success)
+        elif on_success is not None:
+            on_success()
+
+    def _change(self, args, on_success=None):
         """Asks the root helper for a change, then shows the real values again, whether it worked or not."""
         if not system.helper_installed():
             self._refuse()
@@ -453,7 +509,9 @@ class GearboxWindow(Adw.ApplicationWindow):
 
         def done(status, message):
             self._busy -= 1
-            if status == system.NOT_AUTHORIZED:
+            if status == 0 and on_success is not None:
+                on_success()
+            elif status == system.NOT_AUTHORIZED:
                 self._notify(_("Not changed: the password wasn't accepted."))
             elif status not in (0, system.CANCELLED):
                 self._notify(_("Couldn't change it: {error}").format(error=message or status))
@@ -470,11 +528,14 @@ class GearboxWindow(Adw.ApplicationWindow):
         self.refresh(self.reader.read())
         return GLib.SOURCE_REMOVE
 
-    def _notify(self, text):
-        # A slider drag asks many times a second; one toast with the same text is enough.
-        if self._toast is not None and self._toast.get_title() == text:
+    def _notify(self, text, undo=None):
+        # A slider drag asks many times a second; one toast with the same text is enough. One with Undo is always new.
+        if undo is None and self._toast is not None and self._toast.get_title() == text:
             return
         self._toast = Adw.Toast(title=text, use_markup=False)
+        if undo is not None:
+            self._toast.set_button_label(_("Undo"))
+            self._toast.connect("button-clicked", lambda _toast: undo())
         self._toast.connect("dismissed", self._on_toast_dismissed)
         self.toasts.add_toast(self._toast)
 

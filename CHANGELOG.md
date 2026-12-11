@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-11 11:32 — feat(ui): reset to standard on each page, thermald off restores the limits
+
+Each page except Status has a "Reset to standard" button that puts back the setup the laptop usually runs with:
+Performance mode with both power limits at 90 W, conservation mode on, Fn lock off, backlight off, USB charging on,
+thermald off, and the first Wi-Fi connection in networks.json (so network names stay out of the code). Only the
+settings that differ are sent, all in one helper call, so there is one password prompt at most; a toast offers Undo
+instead of a confirmation dialog. Kept settings stay kept and take the standard value. Turning thermald off now also
+puts the power limits back (to their kept values, or to standard), because thermald lowers PL1 while it runs and
+leaves it there when stopped (75 W after the test on 11 Dec). For this the helper's `set` takes several settings and
+checks them all before writing any, and the window reads the kept values, not only their names.
+
 ## 2026-12-11 10:45 — feat(helper): root helper, boot service and install scripts
 
 Settings can now be changed and kept after reboot. `gearbox-helper` is the only part that runs as root (through

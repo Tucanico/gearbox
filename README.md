@@ -31,14 +31,16 @@ Removes all of it and turns thermald back on.
 The helper can be run by hand; its changes are logged under `journalctl -t gearbox-helper`:
 
     pkexec /usr/local/libexec/gearbox-helper set pl1 90      # mode, pl1, pl2, conservation_mode, fn_lock,
-    pkexec /usr/local/libexec/gearbox-helper keep pl1        # usb_charging, kbd_backlight, thermald
+    pkexec /usr/local/libexec/gearbox-helper set pl1 90 pl2 90   # usb_charging, kbd_backlight, thermald
+    pkexec /usr/local/libexec/gearbox-helper keep pl1
     pkexec /usr/local/libexec/gearbox-helper forget pl1
     sudo /usr/local/libexec/gearbox-helper apply
 
 ## Wi-Fi list
 
 The Network page lists the connections in `~/.config/gearbox/networks.json` (kept out of the repository so network
-names stay private). `label` is what the page shows, `connection` is the NetworkManager connection's name:
+names stay private). `label` is what the page shows, `connection` is the NetworkManager connection's name. The first
+entry is the standard one, which the page's reset button connects to:
 
     {"wifi": [{"label": "Router 5G", "connection": "Home-5G"}]}
 

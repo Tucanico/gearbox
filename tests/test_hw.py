@@ -74,11 +74,11 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual((limits["pl2"].value, limits["pl2"].min, limits["pl2"].max), (30, 60, 210))
 
     def test_kept_settings_come_from_the_helpers_file(self):
-        self.assertEqual(Reader(self.root).read().kept, set())
+        self.assertEqual(Reader(self.root).read().kept, {})
         write(self.root, "etc/gearbox/settings.json", '{"pl1": "90", "fn_lock": "1"}')
-        self.assertEqual(Reader(self.root).read().kept, {"pl1", "fn_lock"})
+        self.assertEqual(Reader(self.root).read().kept, {"pl1": "90", "fn_lock": "1"})
         write(self.root, "etc/gearbox/settings.json", "{")
-        self.assertEqual(Reader(self.root).read().kept, set())
+        self.assertEqual(Reader(self.root).read().kept, {})
 
     def test_switches_backlight_battery(self):
         snap = Reader(self.root).read()

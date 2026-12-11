@@ -50,7 +50,7 @@ class Snapshot:
     cpu_mhz: int | None = None
     rapl_long: float | None = None
     rapl_short: float | None = None
-    kept: set[str] = field(default_factory=set)
+    kept: dict[str, str] = field(default_factory=dict)
 
 
 class Reader:
@@ -102,12 +102,14 @@ class Reader:
         return Limit(round(microwatts / 1_000_000), *bounds)
 
     def _kept(self):
-        # Written by the root helper, readable by everyone: which settings are applied again at boot.
+        # Written by the root helper, readable by everyone: the settings applied again at boot, with their values.
         try:
             data = json.loads(self._text(KEPT) or "{}")
         except ValueError:
-            return set()
-        return set(data) if isinstance(data, dict) else set()
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {name: value for name, value in data.items() if isinstance(value, str)}
 
     def _hwmon(self, name):
         # hwmonN numbers follow probe order, which changes between boots: find the folder by its name.
