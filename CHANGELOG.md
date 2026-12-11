@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 12:26 — docs: replace the build brief with hardware notes
+
+BRIEF.md had done its job and had gone out of date: it named the MSR RAPL zone as the CPU's limit, when testing
+showed it's the MMIO zone. What it knew about the laptop, corrected with the day's tests (which files control what,
+the full-load results, how thermald and TLP behave, what was tried and left out), is now in docs/HARDWARE.md. Its
+rules for building moved to CLAUDE.md, and its open checks to TODO.md. camera_power and fan_mode were tested: both
+accept a write but read back 0 and change nothing, so they stay out of the window.
+
 ## 2026-12-11 12:06 — feat(launcher): app icon and app grid launcher
 
 Gearbox had no launcher, so it could only be started from a terminal and showed GNOME's placeholder icon. It now has
