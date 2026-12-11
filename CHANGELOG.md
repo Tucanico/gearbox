@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-11 12:58 — feat(launcher): start Gearbox in the tray at login
+
+`install-launcher.sh` now also adds a login entry in `~/.config/autostart` that starts Gearbox with `--tray`, so the
+mode is in the top bar from login without opening the window (the user's choice). `uninstall-launcher.sh` removes it
+with the rest. The 35 W finding goes in docs/HARDWARE.md: a mode switch on battery sets PL1 to 35 W, and it stays
+there after the charger goes back in.
+
 ## 2026-12-11 12:35 — feat(tray): tray menu for switching modes
 
 Gearbox now sits in the top bar: the icon shows the current mode, and its menu switches between the modes, opens the

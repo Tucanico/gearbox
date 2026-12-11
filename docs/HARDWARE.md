@@ -44,7 +44,9 @@ the hwmon `coretemp` ("Package id 0"), battery from `/sys/class/power_supply/BAT
 - Under full load (24 busy loops, package power from `energy_uj`) with the limits at 75/90 W: 90 W at 45 to 50 s, 75 W
   at 100 to 110 s. The CPU follows both limits; PL2 holds until the 32 s average reaches PL1.
 - Switching modes on the charger leaves the MMIO limits alone. So does plugging or unplugging the charger.
-- Once, on battery, PL1 was back at 35 W after a mode switch, while PL2 stayed at 90 W. Not explained yet (TODO.md).
+- On battery, a mode switch sets PL1 to 35 W (PL2 stays), and it stays at 35 W after the charger goes back in. Seen
+  twice on 11 Dec: in the morning, and at 12:56 (unplug, Performance, Balanced, plug in: PL1 35 W). Unplugging and
+  plugging in alone (four times at 12:17) left it at 90 W, so the trigger is the mode switch on battery.
 
 ## thermald
 
