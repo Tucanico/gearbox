@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Gearbox
+Comment=Power mode, power limits, battery and keyboard settings for this laptop
+Icon=dev.tucanico.gearbox
+Exec=python3 -m gearbox
+Path=@REPO@
+Terminal=false
+StartupNotify=true
+Categories=Settings;HardwareSettings;
+Keywords=power;performance;battery;keyboard;thermald;wifi;

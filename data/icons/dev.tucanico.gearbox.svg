@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#343941"/>
+      <stop offset="1" stop-color="#1c1f24"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="16" width="104" height="104" rx="22" fill="#0b0c0e"/>
+  <rect x="12" y="10" width="104" height="104" rx="22" fill="url(#tile)"/>
+  <rect x="12.5" y="10.5" width="103" height="103" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
+  <polygon fill="#e6e9ed" points="96.7,57.7 105.8,52.0 100.7,39.5 90.2,41.9 84.1,35.8 86.5,25.3 74.0,20.2 68.3,29.3
+    59.7,29.3 54.0,20.2 41.5,25.3 43.9,35.8 37.8,41.9 27.3,39.5 22.2,52.0 31.3,57.7 31.3,66.3 22.2,72.0 27.3,84.5
+    37.8,82.1 43.9,88.2 41.5,98.7 54.0,103.8 59.7,94.7 68.3,94.7 74.0,103.8 86.5,98.7 84.1,88.2 90.2,82.1 100.7,84.5
+    105.8,72.0 96.7,66.3"/>
+  <circle cx="64" cy="62" r="24" fill="#23272d"/>
+  <path d="M 68 43 L 54 64 L 63 64 L 59 81 L 74 59 L 65 59 Z" fill="#dc2f3c" stroke="#dc2f3c" stroke-width="2"
+    stroke-linejoin="round"/>
+</svg>

@@ -16,6 +16,11 @@ From the repository root:
 
 Without the root parts installed the window shows the values but can only change the keyboard backlight and Wi-Fi.
 
+To have it in the app grid, with its icon (no sudo; run it again after moving the folder):
+
+    sh install-launcher.sh
+    sh uninstall-launcher.sh
+
 ## Install the root parts
 
     sudo sh install.sh

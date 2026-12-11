@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 12:06 — feat(launcher): app icon and app grid launcher
+
+Gearbox had no launcher, so it could only be started from a terminal and showed GNOME's placeholder icon. It now has
+its own icon (a gear with a red bolt on the graphite tile, picked from four drafts) and `install-launcher.sh`, which
+puts the icon and a launcher in the user's own folders, no sudo. The launcher runs Gearbox from the repository folder,
+so the script writes that folder's path into it; `uninstall-launcher.sh` removes both. The launcher's file is named
+after the app's ID so GNOME matches the open window to it.
+
 ## 2026-12-11 11:32 — feat(ui): reset to standard on each page, thermald off restores the limits
 
 Each page except Status has a "Reset to standard" button that puts back the setup the laptop usually runs with:
