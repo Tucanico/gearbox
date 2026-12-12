@@ -28,6 +28,8 @@ def build_tree(root):
     write(root, "sys/class/leds/platform::kbd_backlight/max_brightness", 2)
     write(root, "sys/class/power_supply/BAT0/capacity", 29)
     write(root, "sys/class/power_supply/BAT0/status", "Discharging")
+    write(root, "sys/class/power_supply/BAT0/type", "Battery")
+    write(root, "sys/class/power_supply/ADP0/type", "Mains")
     write(root, "sys/class/power_supply/ADP0/online", 0)
     # Numbers deliberately unlike the real ones: the reader must find each folder by name.
     write(root, "sys/class/hwmon/hwmon1/name", "nvme")

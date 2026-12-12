@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 15:49 — fix(boot): run the boot service, and put the limits back at boot on the charger
+
+The first reboot showed `gearbox-apply.service` had never run: it was ordered after TLP and wanted by
+multi-user.target, while TLP's own unit is ordered after multi-user.target, so systemd found an ordering cycle and
+dropped it. It now belongs to graphical.target, and `install.sh` uses `systemctl reenable` so the old link under
+multi-user.target goes. The same reboot showed the 35/30 W cap with thermald off, so the firmware sets it (at least
+when booting on battery). The service now also runs `gearbox-helper limits` after the kept settings, which on the
+charger puts the limits back (kept values, or 90 W); `limits` now does nothing on battery, where the firmware's
+limits stay by the user's choice.
+
 ## 2026-12-11 13:00 — fix(helper): put the power limits back when the charger is plugged in
 
 On battery, a mode switch makes the firmware set PL1 to 35 W, and it stayed there after plugging back in, so one mode

@@ -9,8 +9,8 @@ its range.
     gearbox-helper keep <setting>          keep the setting's current value after reboot
     gearbox-helper forget <setting>        stop keeping it
     gearbox-helper apply                   write every kept value (run at boot)
-    gearbox-helper limits                  put PL1 and PL2 back to their kept values, or to standard (run when the
-                                           charger is plugged in)
+    gearbox-helper limits                  on the charger, put PL1 and PL2 back to their kept values, or to
+                                           standard (run at boot and when the charger is plugged in)
 """
 import json
 import os
@@ -32,6 +32,7 @@ FW = "sys/class/firmware-attributes/lenovo-wmi-other-0/attributes"
 MMIO = "sys/class/powercap/intel-rapl-mmio:0"
 IDEAPAD = "sys/bus/platform/devices/VPC2004:00"
 KBD = "sys/class/leds/platform::kbd_backlight"
+POWER_SUPPLY = "sys/class/power_supply"
 
 # "custom" is left out: the firmware refuses it (EINVAL) and Fn+Q never reaches it on this laptop.
 MODES = ("low-power", "balanced", "performance", "max-power")
@@ -196,9 +197,27 @@ def cmd_apply(root, run):
     return failures
 
 
+def on_charger(root):
+    """Whether a mains supply is online, found by its type rather than its name."""
+    try:
+        supplies = sorted((root / POWER_SUPPLY).iterdir())
+    except OSError:
+        return False
+    for supply in supplies:
+        try:
+            if (supply / "type").read_text().strip() == "Mains" and (supply / "online").read_text().strip() == "1":
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def cmd_limits(root, run):
-    """On battery, a mode switch makes the firmware set PL1 to 35 W, and nothing raises it again on the charger.
-    Writes the limits that differ from their kept (or standard) values; all are checked before any is written."""
+    """The firmware sets low limits (35/30 W at boot on battery, PL1 35 W after a switch to Performance on battery),
+    and nothing raises them again on the charger. On the charger, writes the limits that differ from their kept (or
+    standard) values, all checked before any is written. On battery the firmware's limits stay: the user's choice."""
+    if not on_charger(root):
+        return "on battery: the firmware's limits stay"
     saved = load_saved(root)
     targets = {name: saved.get(name, standard) for name, standard in STANDARD_LIMITS.items()}
     checked = {name: validate(root, name, value) for name, value in targets.items()}

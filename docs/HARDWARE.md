@@ -47,13 +47,17 @@ the hwmon `coretemp` ("Package id 0"), battery from `/sys/class/power_supply/BAT
 - On battery, switching to Performance sets PL1 to 35 W (PL2 stays), and it stays at 35 W after the charger goes back
   in. Seen twice on 11 Dec, both times with a switch to Performance on battery (in the morning, and at 12:56). Quiet
   and Balanced on battery (13:15) left it at 90 W, and so did plugging and unplugging alone (12:17). Extreme on
-  battery is untested. Gearbox
-  leaves the 35 W on battery (it saves the battery) and puts the limits back when the charger is plugged in: a udev
-  rule runs `gearbox-helper limits`, which writes the kept values, or the standard 90 W.
+  battery is untested.
+- Booting on battery leaves them at 35/30 W, with thermald off (12 Dec): the firmware sets them. Booting on the
+  charger is untested.
+- Gearbox leaves the firmware's limits on battery (it saves the battery), and on the charger puts them back with
+  `gearbox-helper limits` (kept values, or the standard 90 W): at boot from `gearbox-apply.service`, and when the
+  charger is plugged in from a udev rule.
 
 ## thermald
 
-- After reboots it held the MMIO limits at 35/30 W (about 1.3 GHz): the problem Gearbox was built to fix.
+- The 35/30 W after reboots (about 1.3 GHz), the problem Gearbox was built for, was blamed on thermald. But on
+  12 Dec, with thermald disabled, the limits were 35/30 W after booting on battery: the firmware sets them.
 - Started on 11 Dec, it set PL1 to 75 W at once, and stopping it left PL1 there. So `install.sh` turns it off for
   good, and turning it off in Gearbox writes the limits back (to their kept values, or to the standard 90 W).
 - It runs with `--adaptive` and logs every 4 s that it can't read `odvp8198` to `odvp8210` on `INTC1042:00`, which only

@@ -32,8 +32,8 @@ folder):
 
 Installs the helper (`/usr/local/libexec/gearbox-helper`), the polkit rule (Gearbox asks for your password and
 remembers it for a few minutes), `/etc/gearbox` for the settings kept after reboot, `gearbox-apply.service`, which
-applies them at boot, and a udev rule (`/etc/udev/rules.d/90-gearbox.rules`) that puts the power limits back when
-the charger is plugged in. It also turns thermald off for good, because thermald holds the CPU's power limit down.
+applies them at boot and, on the charger, puts the power limits back, and a udev rule
+(`/etc/udev/rules.d/90-gearbox.rules`) that puts them back when the charger is plugged in. It also turns thermald off for good, because thermald holds the CPU's power limit down.
 
     sudo sh uninstall.sh
 

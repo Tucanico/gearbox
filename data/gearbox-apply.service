@@ -1,10 +1,15 @@
 [Unit]
-Description=Gearbox: apply the hardware settings kept after reboot
+Description=Gearbox: apply the kept hardware settings, and on the charger the power limits
+# After TLP and thermald, so Gearbox's settings go last. TLP's unit is itself ordered after multi-user.target, so
+# this one belongs to graphical.target: under multi-user.target the two waited for each other and systemd dropped
+# this one at boot (12 Dec 2026).
 After=tlp.service thermald.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/gearbox-helper apply
+# "-": the helper already logs a kept value it couldn't apply, and the limits must still be put back after it.
+ExecStart=-/usr/local/libexec/gearbox-helper apply
+ExecStart=/usr/local/libexec/gearbox-helper limits
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target

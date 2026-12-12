@@ -19,10 +19,11 @@ install -o root -g root -m 0644 data/dev.tucanico.gearbox.helper.policy \
 echo "Creating /etc/gearbox for the settings kept after reboot"
 install -d -o root -g root -m 0755 /etc/gearbox
 
-echo "Installing and enabling gearbox-apply.service (applies the kept settings at boot)"
+echo "Installing and enabling gearbox-apply.service (at boot: the kept settings, and on the charger the limits)"
 install -o root -g root -m 0644 data/gearbox-apply.service /etc/systemd/system/gearbox-apply.service
 systemctl daemon-reload
-systemctl enable gearbox-apply.service
+# reenable, not enable: it also removes the link an earlier install made under multi-user.target.
+systemctl reenable gearbox-apply.service
 
 echo "Installing the udev rule that puts the power limits back when the charger is plugged in"
 install -o root -g root -m 0644 data/90-gearbox.rules /etc/udev/rules.d/90-gearbox.rules

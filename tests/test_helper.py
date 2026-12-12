@@ -38,6 +38,9 @@ class HelperTest(unittest.TestCase):
     def read(self, rel):
         return (self.root / rel).read_text()
 
+    def plug_in(self):
+        (self.root / "sys/class/power_supply/ADP0/online").write_text("1\n")
+
     def saved(self):
         return json.loads(self.read(helper.SAVED))
 
@@ -155,7 +158,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.read("sys/bus/platform/devices/VPC2004:00/fn_lock"), "1")
         self.assertEqual(self.commands, [])
 
+    def test_on_battery_the_firmwares_limits_stay(self):
+        self.assertEqual(helper.cmd_limits(self.root, self.run_command), "on battery: the firmware's limits stay")
+        self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw").strip(), "35000000")
+
     def test_limits_go_back_to_standard(self):
+        self.plug_in()
         self.assertEqual(helper.cmd_limits(self.root, self.run_command),
                          "limits put back: pl1 35 -> 90 W, pl2 30 -> 90 W")
         self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw"), "90000000")
@@ -166,6 +174,7 @@ class HelperTest(unittest.TestCase):
         self.set("pl1", "70")
         helper.cmd_keep(self.root, "pl1")
         (self.root / MMIO / "constraint_0_power_limit_uw").write_text("35000000\n")  # as the firmware leaves it
+        self.plug_in()
         helper.cmd_limits(self.root, self.run_command)
         self.assertEqual(self.read(f"{MMIO}/constraint_0_power_limit_uw"), "70000000")
         self.assertEqual(self.read(f"{MMIO}/constraint_1_power_limit_uw"), "90000000")
