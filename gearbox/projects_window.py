@@ -35,7 +35,7 @@ class ProjectsWindow(Adw.Window):
         header.pack_start(cancel)
         header.pack_end(self.open_button)
 
-        body = Adw.ToolbarView(content=self._content(projects.find()))
+        body = Adw.ToolbarView(content=self._content(projects.find(others=projects.load_others())))
         body.add_top_bar(header)
         self.set_content(body)
 
@@ -50,7 +50,8 @@ class ProjectsWindow(Adw.Window):
             path = str(projects.CODING).replace(str(Path.home()), "~", 1)
             return Adw.StatusPage(title=_("No projects found"), icon_name="folder-symbolic",
                                   description=_("There are no project folders in {path}.").format(path=path))
-        group = Adw.PreferencesGroup(description=_("The ticked ones open in this order."))
+        main = Adw.PreferencesGroup(description=_("The ticked ones open in this order."))
+        others = Adw.PreferencesGroup(title=_("Others"))
         ticked = projects.load_ticked()
         for project in found:
             row = Adw.ActionRow(title=project.name, subtitle=project.place, use_markup=False)
@@ -58,12 +59,14 @@ class ProjectsWindow(Adw.Window):
             check.connect("toggled", self._on_toggled)
             row.add_prefix(check)
             row.set_activatable_widget(check)
-            group.add(row)
+            (others if project.other else main).add(row)
             self.checks[project] = check
         self._on_toggled(None)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=12, margin_bottom=24, margin_start=12,
-                      margin_end=12)
-        box.append(group)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=12, margin_bottom=24,
+                      margin_start=12, margin_end=12)
+        for project_group, wanted in ((main, False), (others, True)):
+            if any(project.other == wanted for project in found):
+                box.append(project_group)
         return Gtk.ScrolledWindow(child=Adw.Clamp(maximum_size=520, child=box), hscrollbar_policy=Gtk.PolicyType.NEVER)
 
     def _on_toggled(self, _check):

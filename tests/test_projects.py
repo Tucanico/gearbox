@@ -46,6 +46,25 @@ class FindTest(unittest.TestCase):
         self.assertEqual(first.folder, self.coding / "BackToLife/Code/workspace")
         self.assertEqual(gearbox.folder, gearbox.path)
 
+    def test_others_go_last_in_the_same_order_and_backtolife_stays_first(self):
+        folders(self.coding, "BackToLife", "Are They Any Good", "Projects/Deployed/Bad Jokes",
+                "Projects/Deployed/Gearbox", "Projects/Dev/Autonoma", "Projects/Dev/Arda Archive")
+        others = {"BackToLife", "Are They Any Good", "Projects/Deployed/Bad Jokes", "Projects/Dev/Autonoma", "Nope"}
+        found = projects.find(self.coding, others)
+        self.assertEqual([(project.name, project.other) for project in found], [
+            ("BackToLife", False), ("Gearbox", False), ("Arda Archive", False),
+            ("Are They Any Good", True), ("Bad Jokes", True), ("Autonoma", True)])
+
+    def test_saving_the_ticks_keeps_the_others_list(self):
+        saved = self.coding / "projects.json"
+        saved.write_text('{"others": ["Projects/Dev/Autonoma"], "ticked": ["/old"]}')
+        folders(self.coding, "BackToLife")
+        projects.save_ticked(projects.find(self.coding), saved)
+        self.assertEqual(projects.load_others(saved), {"Projects/Dev/Autonoma"})
+        self.assertEqual(projects.load_ticked(saved), {self.coding / "BackToLife"})
+        saved.write_text('{"others": "Autonoma"}')
+        self.assertEqual(projects.load_others(saved), set())
+
     def test_the_ticks_are_kept_for_next_time(self):
         saved = self.coding / "config/gearbox/projects.json"
         self.assertEqual(projects.load_ticked(saved), set())

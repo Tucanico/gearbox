@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-23 09:20 — feat(tray): an Others group for the projects rarely opened
+
+The projects window lists the projects the user rarely opens last, in their own group under Others, so the ones in
+use stay together at the top; ticked ones there open after the rest. The list is `others` in
+`~/.config/gearbox/projects.json` (paths from ~/Coding), out of the repository so project names stay private, and
+saving the ticks keeps it. BackToLife can't be moved there: it stays first.
+
 ## 2026-12-23 09:07 — feat(tray): remember the ticked projects, open BackToLife in its workspace
 
 The projects window now ticks again the projects that were opened last time (kept in

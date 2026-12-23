@@ -19,8 +19,9 @@ PLACES = (("", _("Coding")), ("Projects/Deployed", _("Deployed")), ("Projects/De
 FIRST = "BackToLife"  # always first in the list, and opened first
 # Projects whose VS Code folder is inside them, not the project folder itself.
 OPEN_IN = {FIRST: "Code/workspace"}
-# The projects opened last time, ticked again when the window opens. Kept beside networks.json, out of the repository.
-TICKED = netconfig.CONFIG.parent / "projects.json"
+# Kept beside networks.json, out of the repository: "ticked", the folders opened last time (ticked again when the
+# window opens), and "others", the projects listed last under Others, as paths from ~/Coding.
+SETTINGS = netconfig.CONFIG.parent / "projects.json"
 COMMAND = ("code", ".")
 # Each `code .` hands its folder to VS Code and ends; the next starts this long after, so the windows open in order.
 GAP_SECONDS = 0.5
@@ -34,11 +35,12 @@ class Project:
     path: Path
     place: str
     folder: Path  # where `code .` runs
+    other: bool = False  # listed last, under Others
 
 
-def find(coding=CODING):
-    """The projects in list order: BackToLife first, then each place's folders by name. Hidden folders, files and the
-    folders that hold the places are left out."""
+def find(coding=CODING, others=frozenset()):
+    """The projects in list order: BackToLife first, then each place's folders by name, then the same for those in
+    others (paths from coding). Hidden folders, files and the folders that hold the places are left out."""
     places = [(coding / rel, label) for rel, label in PLACES]
     holders = {folder for path, _label in places for folder in (path, *path.parents)}
     found = []
@@ -47,27 +49,43 @@ def find(coding=CODING):
             entries = sorted(path.iterdir(), key=lambda entry: entry.name.casefold())
         except OSError:
             continue
-        found += [Project(entry.name, entry, label, entry / OPEN_IN.get(entry.name, "")) for entry in entries
-                  if entry.is_dir() and not entry.name.startswith(".") and entry not in holders]
-    # A stable sort: BackToLife moves to the top, the rest keep their order.
-    return sorted(found, key=lambda project: project.name != FIRST)
+        found += [Project(entry.name, entry, label, entry / OPEN_IN.get(entry.name, ""),
+                          entry.name != FIRST and str(entry.relative_to(coding)) in others)
+                  for entry in entries if entry.is_dir() and not entry.name.startswith(".") and entry not in holders]
+    # A stable sort: BackToLife moves to the top and Others to the bottom; within each, the order stays.
+    return sorted(found, key=lambda project: (project.name != FIRST, project.other))
 
 
-def load_ticked(path=TICKED):
-    """The project folders opened last time; nothing if the file is missing or damaged."""
+def _load(path):
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
-        return set()
-    ticked = data.get("ticked") if isinstance(data, dict) else None
-    return {Path(item) for item in ticked if isinstance(item, str)} if isinstance(ticked, list) else set()
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def save_ticked(chosen, path=TICKED):
+def _strings(data, key):
+    items = data.get(key)
+    return {item for item in items if isinstance(item, str)} if isinstance(items, list) else set()
+
+
+def load_ticked(path=SETTINGS):
+    """The project folders opened last time; nothing if the file is missing or damaged."""
+    return {Path(item) for item in _strings(_load(path), "ticked")}
+
+
+def load_others(path=SETTINGS):
+    """The projects to list under Others, as paths from ~/Coding."""
+    return _strings(_load(path), "others")
+
+
+def save_ticked(chosen, path=SETTINGS):
+    data = _load(path)  # keeps the Others list
+    data["ticked"] = [str(project.path) for project in chosen]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".projects-")
     with os.fdopen(fd, "w") as file:
-        json.dump({"ticked": [str(project.path) for project in chosen]}, file, indent=2)
+        json.dump(data, file, indent=2)
         file.write("\n")
     os.replace(tmp, path)
 

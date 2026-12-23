@@ -56,6 +56,14 @@ entry is the standard one, which the page's reset button connects to:
 
     {"wifi": [{"label": "Router 5G", "connection": "Home-5G"}]}
 
+## Projects list
+
+The tray's "Open projects in VS Code…" lists the folders in `~/Coding`, `~/Coding/Projects/Deployed` and
+`~/Coding/Projects/Dev`. `~/.config/gearbox/projects.json` keeps the ticks from the last Open, and `others` lists the
+projects to show last, under Others, as paths from `~/Coding`:
+
+    {"others": ["Projects/Deployed/Some Project"]}
+
 ## Tests
 
     python3 -m unittest discover -s tests
