@@ -9,4 +9,5 @@
 - A Fn+Q change shows in the window within a few seconds
 - After `sudo sh uninstall.sh`, none of its files are left behind
 - Tray: test switching modes from its menu (it shows after logging in, 12 Dec)
-- Projects window: open a few in VS Code (BackToLife first), and Esc closes it; also with VS Code not running yet
+- Projects window: open a few in VS Code (BackToLife first, in Code/workspace), the ticks come back next time, Esc
+  closes it; also with VS Code not running yet

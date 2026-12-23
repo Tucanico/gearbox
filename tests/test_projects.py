@@ -40,6 +40,23 @@ class FindTest(unittest.TestCase):
         (self.coding / "Projects/Deployed/notes.txt").write_text("")
         self.assertEqual(self.names(), [("Gearbox", "Deployed")])
 
+    def test_backtolife_opens_in_its_workspace_the_others_in_their_own_folder(self):
+        folders(self.coding, "BackToLife/Code/workspace", "Projects/Deployed/Gearbox")
+        first, gearbox = projects.find(self.coding)
+        self.assertEqual(first.folder, self.coding / "BackToLife/Code/workspace")
+        self.assertEqual(gearbox.folder, gearbox.path)
+
+    def test_the_ticks_are_kept_for_next_time(self):
+        saved = self.coding / "config/gearbox/projects.json"
+        self.assertEqual(projects.load_ticked(saved), set())
+        folders(self.coding, "BackToLife", "Projects/Dev/Autonoma")
+        found = projects.find(self.coding)
+        projects.save_ticked(found, saved)
+        self.assertEqual(projects.load_ticked(saved), {project.path for project in found})
+        for damaged in ("{", "[]", '{"ticked": 3}'):
+            saved.write_text(damaged)
+            self.assertEqual(projects.load_ticked(saved), set())
+
     def test_a_missing_place_is_skipped(self):
         folders(self.coding, "BackToLife")
         self.assertEqual(self.names(), [("BackToLife", "Coding")])
@@ -51,7 +68,7 @@ class OpenTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        folders(self.root, "BackToLife", "Projects/Deployed/Gearbox", "Projects/Dev/Autonoma")
+        folders(self.root, "BackToLife/Code/workspace", "Projects/Deployed/Gearbox", "Projects/Dev/Autonoma")
         self.log = self.root / "log"
         patcher = mock.patch.object(projects, "vscode_running", return_value=True)
         patcher.start()
@@ -77,7 +94,7 @@ class OpenTest(unittest.TestCase):
         record = [sys.executable, "-c", "import os, sys; open(sys.argv[1], 'a').write(os.getcwd() + '\\n')",
                   str(self.log)]
         self.assertEqual(self.open(chosen, record), [])
-        self.assertEqual(self.log.read_text().split("\n")[:-1], [str(project.path) for project in chosen])
+        self.assertEqual(self.log.read_text().split("\n")[:-1], [str(project.folder) for project in chosen])
         self.assertEqual(chosen[0].name, "BackToLife")
 
     def test_failures_are_reported_and_the_rest_still_open(self):

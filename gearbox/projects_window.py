@@ -26,7 +26,7 @@ class ProjectsWindow(Adw.Window):
         self.checks = {}
         self._was_active = False
 
-        self.open_button = Gtk.Button(label=_("Open"), sensitive=False)
+        self.open_button = Gtk.Button(label=_("Open"))
         self.open_button.add_css_class("suggested-action")
         self.open_button.connect("clicked", self._on_open)
         cancel = Gtk.Button(label=_("Cancel"))
@@ -51,14 +51,16 @@ class ProjectsWindow(Adw.Window):
             return Adw.StatusPage(title=_("No projects found"), icon_name="folder-symbolic",
                                   description=_("There are no project folders in {path}.").format(path=path))
         group = Adw.PreferencesGroup(description=_("The ticked ones open in this order."))
+        ticked = projects.load_ticked()
         for project in found:
             row = Adw.ActionRow(title=project.name, subtitle=project.place, use_markup=False)
-            check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            check = Gtk.CheckButton(valign=Gtk.Align.CENTER, active=project.path in ticked)
             check.connect("toggled", self._on_toggled)
             row.add_prefix(check)
             row.set_activatable_widget(check)
             group.add(row)
             self.checks[project] = check
+        self._on_toggled(None)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=12, margin_bottom=24, margin_start=12,
                       margin_end=12)
         box.append(group)
@@ -77,6 +79,10 @@ class ProjectsWindow(Adw.Window):
         # self.checks keeps the list's order, so BackToLife, when ticked, opens first.
         chosen = [project for project, check in self.checks.items() if check.get_active()]
         self.close()
+        try:
+            projects.save_ticked(chosen)
+        except OSError:
+            pass  # only the ticks for next time are lost; the projects still open
         projects.open_in_code(chosen, self._report)
 
     def _report(self, failures):

@@ -1,4 +1,7 @@
 """The projects in ~/Coding, and opening them in VS Code: what the tray's "Open projects" window lists and runs."""
+import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,12 +10,17 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from . import netconfig  # noqa: E402
 from .i18n import _  # noqa: E402
 
 CODING = Path.home() / "Coding"
 # Where projects live, in the order the list shows them. A folder that holds these (Projects) isn't a project itself.
 PLACES = (("", _("Coding")), ("Projects/Deployed", _("Deployed")), ("Projects/Dev", _("Dev")))
 FIRST = "BackToLife"  # always first in the list, and opened first
+# Projects whose VS Code folder is inside them, not the project folder itself.
+OPEN_IN = {FIRST: "Code/workspace"}
+# The projects opened last time, ticked again when the window opens. Kept beside networks.json, out of the repository.
+TICKED = netconfig.CONFIG.parent / "projects.json"
 COMMAND = ("code", ".")
 # Each `code .` hands its folder to VS Code and ends; the next starts this long after, so the windows open in order.
 GAP_SECONDS = 0.5
@@ -25,6 +33,7 @@ class Project:
     name: str
     path: Path
     place: str
+    folder: Path  # where `code .` runs
 
 
 def find(coding=CODING):
@@ -38,10 +47,29 @@ def find(coding=CODING):
             entries = sorted(path.iterdir(), key=lambda entry: entry.name.casefold())
         except OSError:
             continue
-        found += [Project(entry.name, entry, label) for entry in entries
+        found += [Project(entry.name, entry, label, entry / OPEN_IN.get(entry.name, "")) for entry in entries
                   if entry.is_dir() and not entry.name.startswith(".") and entry not in holders]
     # A stable sort: BackToLife moves to the top, the rest keep their order.
     return sorted(found, key=lambda project: project.name != FIRST)
+
+
+def load_ticked(path=TICKED):
+    """The project folders opened last time; nothing if the file is missing or damaged."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return set()
+    ticked = data.get("ticked") if isinstance(data, dict) else None
+    return {Path(item) for item in ticked if isinstance(item, str)} if isinstance(ticked, list) else set()
+
+
+def save_ticked(chosen, path=TICKED):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".projects-")
+    with os.fdopen(fd, "w") as file:
+        json.dump({"ticked": [str(project.path) for project in chosen]}, file, indent=2)
+        file.write("\n")
+    os.replace(tmp, path)
 
 
 def vscode_running(proc=Path("/proc")):
@@ -69,7 +97,7 @@ def open_in_code(chosen, on_done, command=COMMAND, gap=GAP_SECONDS, startup=STAR
             return GLib.SOURCE_REMOVE
         project = queue.pop(0)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
-        launcher.set_cwd(str(project.path))
+        launcher.set_cwd(str(project.folder))
         try:
             process = launcher.spawnv(list(command))
         except GLib.Error as error:

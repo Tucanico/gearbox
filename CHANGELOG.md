@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-23 09:07 — feat(tray): remember the ticked projects, open BackToLife in its workspace
+
+The projects window now ticks again the projects that were opened last time (kept in
+`~/.config/gearbox/projects.json`, beside the Wi-Fi list, out of the repository; Cancel keeps the old ticks). BackToLife
+opens in its `Code/workspace` folder instead of the project folder, the folder the user works in.
+
 ## 2026-12-23 09:01 — feat(tray): open projects in VS Code from the tray
 
 The tray menu has "Open projects in VS Code…", which opens a small window listing the project folders in ~/Coding,
