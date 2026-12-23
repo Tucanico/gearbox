@@ -1,0 +1,97 @@
+"""The projects in ~/Coding, and opening them in VS Code: what the tray's "Open projects" window lists and runs."""
+from dataclasses import dataclass
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+from .i18n import _  # noqa: E402
+
+CODING = Path.home() / "Coding"
+# Where projects live, in the order the list shows them. A folder that holds these (Projects) isn't a project itself.
+PLACES = (("", _("Coding")), ("Projects/Deployed", _("Deployed")), ("Projects/Dev", _("Dev")))
+FIRST = "BackToLife"  # always first in the list, and opened first
+COMMAND = ("code", ".")
+# Each `code .` hands its folder to VS Code and ends; the next starts this long after, so the windows open in order.
+GAP_SECONDS = 0.5
+# If VS Code isn't running yet, the first `code .` starts it: give it time to come up before handing it the next.
+STARTUP_SECONDS = 5
+
+
+@dataclass(frozen=True)
+class Project:
+    name: str
+    path: Path
+    place: str
+
+
+def find(coding=CODING):
+    """The projects in list order: BackToLife first, then each place's folders by name. Hidden folders, files and the
+    folders that hold the places are left out."""
+    places = [(coding / rel, label) for rel, label in PLACES]
+    holders = {folder for path, _label in places for folder in (path, *path.parents)}
+    found = []
+    for path, label in places:
+        try:
+            entries = sorted(path.iterdir(), key=lambda entry: entry.name.casefold())
+        except OSError:
+            continue
+        found += [Project(entry.name, entry, label) for entry in entries
+                  if entry.is_dir() and not entry.name.startswith(".") and entry not in holders]
+    # A stable sort: BackToLife moves to the top, the rest keep their order.
+    return sorted(found, key=lambda project: project.name != FIRST)
+
+
+def vscode_running(proc=Path("/proc")):
+    """Whether VS Code runs already: its processes are all named `code`."""
+    for comm in proc.glob("[0-9]*/comm"):
+        try:
+            if comm.read_text().strip() == "code":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def open_in_code(chosen, on_done, command=COMMAND, gap=GAP_SECONDS, startup=STARTUP_SECONDS):
+    """Runs `code .` in each project's folder, one after the other in the given order, then calls on_done(failures),
+    a list of (project, reason)."""
+    queue = list(chosen)
+    failures = []
+    pause = gap if vscode_running() else startup
+
+    def launch():
+        nonlocal pause
+        if not queue:
+            on_done(failures)
+            return GLib.SOURCE_REMOVE
+        project = queue.pop(0)
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
+        launcher.set_cwd(str(project.path))
+        try:
+            process = launcher.spawnv(list(command))
+        except GLib.Error as error:
+            failures.append((project, error.message))
+            GLib.idle_add(launch)
+            return GLib.SOURCE_REMOVE
+
+        def finished(proc, result):
+            nonlocal pause
+            try:
+                _ok, _out, err = proc.communicate_utf8_finish(result)
+                if not proc.get_successful():
+                    failures.append((project, (err or "").strip() or str(proc.get_exit_status())))
+            except GLib.Error as error:
+                failures.append((project, error.message))
+            if not queue:
+                on_done(failures)
+                return
+            wait, pause = pause, gap
+            GLib.timeout_add(int(wait * 1000), launch)
+
+        process.communicate_utf8_async(None, None, finished)
+        return GLib.SOURCE_REMOVE
+
+    launch()

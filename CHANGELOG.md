@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 09:01 — feat(tray): open projects in VS Code from the tray
+
+The tray menu has "Open projects in VS Code…", which opens a small window listing the project folders in ~/Coding,
+~/Coding/Projects/Deployed and ~/Coding/Projects/Dev, each with a checkbox. Open runs `code .` in each ticked folder,
+one after the other in the list's order. BackToLife is always first in the list, so it always opens first. When VS
+Code isn't running yet, the first launch gets 5 s to start it before the next goes, to keep that order. The window is
+its own small window, because the tray may have no Gearbox window to put a dialog on; it acts as a modal, closing on
+Esc and when another window takes focus. Failures show as a desktop notification. "Open Gearbox" now looks for the
+main window instead of the active one, which could be this window.
+
 ## 2026-12-12 15:49 — fix(boot): run the boot service, and put the limits back at boot on the charger
 
 The first reboot showed `gearbox-apply.service` had never run: it was ordered after TLP and wanted by

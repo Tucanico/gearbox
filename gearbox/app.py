@@ -55,7 +55,9 @@ class GearboxApp(Adw.Application):
         return 0
 
     def _on_activate(self, _app):
-        window = self.get_active_window() or GearboxWindow(self)
+        # Not get_active_window(): that can be the projects window the tray opened.
+        window = next((window for window in self.get_windows() if isinstance(window, GearboxWindow)), None)
+        window = window or GearboxWindow(self)
         window.present()
 
 

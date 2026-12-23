@@ -10,6 +10,7 @@ from gi.repository import Dbusmenu, Gio, GLib  # noqa: E402
 
 from . import system  # noqa: E402
 from .i18n import _  # noqa: E402
+from .projects_window import ProjectsWindow  # noqa: E402
 from .window import MODES, REFRESH_SECONDS  # noqa: E402
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -80,6 +81,7 @@ class Tray:
         separator = Dbusmenu.Menuitem.new()
         separator.property_set(Dbusmenu.MENUITEM_PROP_TYPE, Dbusmenu.CLIENT_TYPES_SEPARATOR)
         root.child_append(separator)
+        root.child_append(self._item(_("Open projects in VS Code…"), lambda *_args: ProjectsWindow.show(self.app)))
         root.child_append(self._item(_("Open Gearbox"), lambda *_args: self.app.activate()))
         root.child_append(self._item(_("Quit"), lambda *_args: self.app.quit()))
         return root
