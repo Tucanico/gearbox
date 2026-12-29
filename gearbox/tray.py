@@ -17,6 +17,8 @@ WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
+# How long a start waits for a tray before going on without one: at login the extension can come up after Gearbox.
+TRAY_WAIT_SECONDS = 30
 ITEM_XML = """
 <node>
   <interface name="org.kde.StatusNotifierItem">
@@ -40,18 +42,21 @@ ITEM_XML = """
 
 
 class Tray:
-    """Shown while the desktop has a tray (the watcher is on the bus). While shown it holds the application, so
-    closing the window leaves Gearbox running here; Quit in the menu ends it."""
+    """Shown while the desktop has a tray (the watcher is on the bus). Once a tray has appeared it holds the
+    application, so closing the window leaves Gearbox running here, and so does the tray going away for a while: the
+    icon comes back with it. Quit in the menu ends it. With no tray at all, Gearbox ends when its window closes."""
 
     def __init__(self, app, reader):
         self.app = app
         self.reader = reader
         self.profile = None
-        # Held from the start, or `--tray` would end before the watcher answers; released if there turns out to be none.
+        # Held from the start, or `--tray` would end before the watcher answers; released if no tray appears in time.
         app.hold()
         self._held = True
         self._name_owned = False
         self._watcher_up = False
+        self._seen_tray = False
+        GLib.timeout_add_seconds(TRAY_WAIT_SECONDS, self._give_up)
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self._name = f"{ITEM}-{os.getpid()}-1"
 
@@ -151,17 +156,23 @@ class Tray:
 
     def _on_watcher_up(self, _bus, _name, _owner):
         self._watcher_up = True
+        self._seen_tray = True
         if not self._held:
             self.app.hold()
             self._held = True
         self._register()
 
     def _on_watcher_down(self, _bus, _name):
-        # No tray to show it in: let Gearbox end when its window closes, as it would without a tray.
+        # Keep running: GNOME turns extensions off on the lock screen, and releasing here made Gearbox quit at every
+        # screen lock (29 Dec 2026). _on_watcher_up registers the icon again when the tray is back.
         self._watcher_up = False
-        if self._held:
+
+    def _give_up(self):
+        # No tray since starting: let Gearbox end when its window closes, as it would on a desktop without one.
+        if not self._seen_tray and self._held:
             self.app.release()
             self._held = False
+        return GLib.SOURCE_REMOVE
 
     def _register(self):
         if self._name_owned and self._watcher_up:

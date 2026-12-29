@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-29 16:39 — fix(tray): keep Gearbox running when the tray goes away
+
+The tray icon disappeared after the screen locked. GNOME turns its extensions off on the lock screen, including the
+AppIndicator extension that shows the icon, and the tray took the tray going away to mean there was no tray at all:
+it let go of the app, so Gearbox quit when no window was open and wasn't there after unlocking. Now it keeps running
+and puts the icon back when the tray returns. Only when no tray appears within 30 s of starting does Gearbox end with
+its window, as on a desktop without a tray; the wait also covers the extension coming up after Gearbox at login.
+
 ## 2026-12-23 09:20 — feat(tray): an Others group for the projects rarely opened
 
 The projects window lists the projects the user rarely opens last, in their own group under Others, so the ones in
